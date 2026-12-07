@@ -33,6 +33,12 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("FailedLoginCount")
+                        .HasColumnType("int");
+
                     b.Property<string>("FullName")
                         .IsRequired()
                         .HasMaxLength(120)
@@ -41,10 +47,20 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
+                    b.Property<DateTime?>("LockoutEndUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("RefreshToken")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<DateTime?>("RefreshTokenExpiryUtc")
+                        .HasColumnType("datetime2");
 
                     b.Property<int>("Role")
                         .HasColumnType("int");
@@ -55,6 +71,8 @@ namespace DienChiNhanh.Data.Migrations
                         .HasColumnType("nvarchar(50)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
 
                     b.HasIndex("Username")
                         .IsUnique();
@@ -95,6 +113,12 @@ namespace DienChiNhanh.Data.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
 
+                    b.Property<string>("NewDataJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("OldDataJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Summary")
                         .IsRequired()
                         .HasMaxLength(400)
@@ -123,8 +147,17 @@ namespace DienChiNhanh.Data.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<DateOnly?>("FromDate")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("IsClosed")
+                        .HasColumnType("bit");
+
                     b.Property<int>("Month")
                         .HasColumnType("int");
+
+                    b.Property<DateOnly?>("ToDate")
+                        .HasColumnType("date");
 
                     b.Property<int>("Year")
                         .HasColumnType("int");
@@ -135,6 +168,37 @@ namespace DienChiNhanh.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("BillingPeriods", (string)null);
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.ContractPurpose", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ContractId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Percentage")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<int>("TariffGroupId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TariffGroupId");
+
+                    b.HasIndex("ContractId", "TariffGroupId")
+                        .IsUnique();
+
+                    b.ToTable("ContractPurposes", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ContractPurposes_Percentage", "[Percentage] > 0 AND [Percentage] <= 100");
+                        });
                 });
 
             modelBuilder.Entity("DienChiNhanh.Core.Entities.Customer", b =>
@@ -150,6 +214,11 @@ namespace DienChiNhanh.Data.Migrations
                         .HasMaxLength(250)
                         .HasColumnType("nvarchar(250)");
 
+                    b.Property<string>("CccdMst")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<string>("Code")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -158,8 +227,16 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<int>("CustomerCategory")
+                        .HasColumnType("int");
+
                     b.Property<int>("CustomerType")
                         .HasColumnType("int");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<string>("FullName")
                         .IsRequired()
@@ -169,6 +246,11 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("nvarchar(15)");
+
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -177,10 +259,268 @@ namespace DienChiNhanh.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CccdMst");
+
                     b.HasIndex("Code")
                         .IsUnique();
 
+                    b.HasIndex("Phone");
+
                     b.ToTable("Customers", (string)null);
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.CustomerRequest", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Address")
+                        .IsRequired()
+                        .HasMaxLength(250)
+                        .HasColumnType("nvarchar(250)");
+
+                    b.Property<string>("ApplicantName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(600)
+                        .HasColumnType("nvarchar(600)");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("RequestCode")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int>("RequestType")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ResponseNote")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("RequestCode")
+                        .IsUnique();
+
+                    b.ToTable("CustomerRequests", (string)null);
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.CutoffOrder", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ApprovedBy")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int?>("ContractId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ExecutedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ExecutedBy")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int>("InvoiceId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("OrderCode")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int>("OrderType")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ProposedBy")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<DateTime?>("Reminder1SentAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("Reminder2SentAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SealCode")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContractId");
+
+                    b.HasIndex("InvoiceId");
+
+                    b.HasIndex("OrderCode")
+                        .IsUnique();
+
+                    b.ToTable("CutoffOrders", (string)null);
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.ElectricityContract", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ContractNumber")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("HouseholdCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ReadingRouteId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ServiceAddress")
+                        .IsRequired()
+                        .HasMaxLength(250)
+                        .HasColumnType("nvarchar(250)");
+
+                    b.Property<DateOnly>("SignedDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<int>("VoltageLevel")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContractNumber")
+                        .IsUnique();
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("ReadingRouteId");
+
+                    b.ToTable("ElectricityContracts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ElectricityContracts_HouseholdCount", "[HouseholdCount] >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.InspectionTicket", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AssignedTo")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int?>("ConfirmedIndex")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("EvidencePhotoUrl")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("FieldFindings")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<int>("MeterReadingId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ResolvedBy")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TicketCode")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MeterReadingId");
+
+                    b.HasIndex("TicketCode")
+                        .IsUnique();
+
+                    b.ToTable("InspectionTickets", (string)null);
                 });
 
             modelBuilder.Entity("DienChiNhanh.Core.Entities.Invoice", b =>
@@ -198,6 +538,9 @@ namespace DienChiNhanh.Data.Migrations
                         .HasColumnType("int");
 
                     b.Property<int>("ConsumptionKwh")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ContractId")
                         .HasColumnType("int");
 
                     b.Property<string>("CustomerAddressSnapshot")
@@ -218,13 +561,29 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<int>("CustomerTypeSnapshot")
                         .HasColumnType("int");
 
+                    b.Property<DateOnly>("DueDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("HouseholdCountSnapshot")
+                        .HasColumnType("int");
+
+                    b.Property<int>("InvoiceKind")
+                        .HasColumnType("int");
+
                     b.Property<string>("InvoiceNumber")
                         .IsRequired()
                         .HasMaxLength(40)
                         .HasColumnType("nvarchar(40)");
 
+                    b.Property<int>("InvoiceStatus")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("IssuedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("LastTaxError")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
 
                     b.Property<int>("MeterId")
                         .HasColumnType("int");
@@ -243,13 +602,33 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<int>("OldIndex")
                         .HasColumnType("int");
 
+                    b.Property<int?>("OriginalInvoiceId")
+                        .HasColumnType("int");
+
                     b.Property<int>("PeriodMonth")
                         .HasColumnType("int");
 
                     b.Property<int>("PeriodYear")
                         .HasColumnType("int");
 
+                    b.Property<long>("RefundVnd")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("RetryCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SeriesSymbol")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("SignedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<long>("SubtotalVnd")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("SurchargeVnd")
                         .HasColumnType("bigint");
 
                     b.Property<string>("TariffSourceSnapshot")
@@ -260,6 +639,10 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<int>("TariffVersionId")
                         .HasColumnType("int");
 
+                    b.Property<string>("TaxAuthorityCode")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
                     b.Property<long>("TotalVnd")
                         .HasColumnType("bigint");
 
@@ -269,22 +652,39 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<int>("VatBasisPoints")
                         .HasColumnType("int");
 
+                    b.Property<string>("XmlPayload")
+                        .HasColumnType("nvarchar(max)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BillingPeriodId");
+
+                    b.HasIndex("ContractId");
 
                     b.HasIndex("InvoiceNumber")
                         .IsUnique();
 
                     b.HasIndex("MeterReadingId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("UX_HoaDon_Reading_Goc")
+                        .HasFilter("[InvoiceKind] = 1");
+
+                    b.HasIndex("OriginalInvoiceId");
 
                     b.HasIndex("TariffVersionId");
 
-                    b.HasIndex("MeterId", "BillingPeriodId")
-                        .IsUnique();
+                    b.HasIndex("InvoiceStatus", "DueDate")
+                        .HasDatabaseName("IX_HoaDon_CongNo");
 
-                    b.ToTable("Invoices", (string)null);
+                    b.HasIndex("MeterId", "BillingPeriodId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_HoaDon_Goc")
+                        .HasFilter("[InvoiceKind] = 1");
+
+                    b.ToTable("Invoices", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_HoaDon_TongTien", "[TotalVnd] = [SubtotalVnd] + [SurchargeVnd] - [RefundVnd] + [VatAmountVnd]");
+                        });
                 });
 
             modelBuilder.Entity("DienChiNhanh.Core.Entities.InvoiceLine", b =>
@@ -307,6 +707,11 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<long>("LineAmountVnd")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("SegmentLabel")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<string>("TierDescription")
                         .IsRequired()
                         .HasMaxLength(120)
@@ -315,8 +720,15 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<int>("TierOrder")
                         .HasColumnType("int");
 
+                    b.Property<int>("TimeSlot")
+                        .HasColumnType("int");
+
                     b.Property<int?>("ToKwh")
                         .HasColumnType("int");
+
+                    b.Property<decimal>("UnitPriceDecimal")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
 
                     b.Property<long>("UnitPriceVnd")
                         .HasColumnType("bigint");
@@ -337,14 +749,38 @@ namespace DienChiNhanh.Data.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<DateOnly?>("CalibrationDueDate")
+                        .HasColumnType("date");
+
+                    b.Property<int?>("ContractId")
+                        .HasColumnType("int");
+
                     b.Property<int>("CustomerId")
                         .HasColumnType("int");
+
+                    b.Property<byte>("DialDigits")
+                        .HasColumnType("tinyint");
 
                     b.Property<int>("InitialIndex")
                         .HasColumnType("int");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
+
+                    b.Property<bool>("IsAmr")
+                        .HasColumnType("bit");
+
+                    b.Property<decimal>("Multiplier")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("decimal(8,2)");
+
+                    b.Property<byte>("PhaseType")
+                        .HasColumnType("tinyint");
+
+                    b.Property<string>("SealCode")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
 
                     b.Property<string>("SerialNumber")
                         .IsRequired()
@@ -359,12 +795,17 @@ namespace DienChiNhanh.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ContractId");
+
                     b.HasIndex("CustomerId");
 
                     b.HasIndex("SerialNumber")
                         .IsUnique();
 
-                    b.ToTable("Meters", (string)null);
+                    b.ToTable("Meters", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Meters_Multiplier", "[Multiplier] > 0");
+                        });
                 });
 
             modelBuilder.Entity("DienChiNhanh.Core.Entities.MeterReading", b =>
@@ -375,6 +816,22 @@ namespace DienChiNhanh.Data.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("AnomalyReason")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<int>("ApprovalStatus")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ApprovedBy")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
                     b.Property<int>("BillingPeriodId")
                         .HasColumnType("int");
 
@@ -383,6 +840,13 @@ namespace DienChiNhanh.Data.Migrations
 
                     b.Property<int>("ConsumptionKwh")
                         .HasColumnType("int");
+
+                    b.Property<decimal?>("DeviationPercent")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("decimal(8,2)");
+
+                    b.Property<bool>("IsRollover")
+                        .HasColumnType("bit");
 
                     b.Property<DateTime?>("IssuedAt")
                         .HasColumnType("datetime2");
@@ -393,8 +857,25 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<int>("NewIndex")
                         .HasColumnType("int");
 
+                    b.Property<int?>("NewIndexCd")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NewIndexTd")
+                        .HasColumnType("int");
+
                     b.Property<int>("OldIndex")
                         .HasColumnType("int");
+
+                    b.Property<int?>("OldIndexCd")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("OldIndexTd")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PhotoUrl")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -410,7 +891,7 @@ namespace DienChiNhanh.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BillingPeriodId");
+                    b.HasIndex("BillingPeriodId", "ApprovalStatus");
 
                     b.HasIndex("MeterId", "BillingPeriodId")
                         .IsUnique();
@@ -429,11 +910,22 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<int>("CustomerId")
                         .HasColumnType("int");
 
+                    b.Property<DateOnly?>("NewCalibrationDueDate")
+                        .HasColumnType("date");
+
                     b.Property<int>("NewMeterId")
                         .HasColumnType("int");
 
                     b.Property<int>("NewMeterInitialIndex")
                         .HasColumnType("int");
+
+                    b.Property<string>("NewSealCode")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<byte>("OldMeterDialDigits")
+                        .HasColumnType("tinyint");
 
                     b.Property<int>("OldMeterFinalIndex")
                         .HasColumnType("int");
@@ -441,11 +933,23 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<int>("OldMeterId")
                         .HasColumnType("int");
 
+                    b.Property<bool>("OldMeterIsRollover")
+                        .HasColumnType("bit");
+
                     b.Property<int>("OldMeterKwh")
                         .HasColumnType("int");
 
+                    b.Property<decimal>("OldMeterMultiplier")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("decimal(8,2)");
+
                     b.Property<int>("OldMeterStartIndex")
                         .HasColumnType("int");
+
+                    b.Property<string>("OldSealCode")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
 
                     b.Property<int>("PeriodMonth")
                         .HasColumnType("int");
@@ -473,6 +977,62 @@ namespace DienChiNhanh.Data.Migrations
                     b.ToTable("MeterReplacements", (string)null);
                 });
 
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.NotificationLog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Channel")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasMaxLength(600)
+                        .HasColumnType("nvarchar(600)");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("InvoiceId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("NotificationType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("Recipient")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<DateTime>("SentAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("InvoiceId");
+
+                    b.HasIndex("SentAt");
+
+                    b.ToTable("NotificationLogs", (string)null);
+                });
+
             modelBuilder.Entity("DienChiNhanh.Core.Entities.Payment", b =>
                 {
                     b.Property<int>("Id")
@@ -483,6 +1043,10 @@ namespace DienChiNhanh.Data.Migrations
 
                     b.Property<long>("AmountVnd")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("BankReferenceCode")
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
 
                     b.Property<int>("InvoiceId")
                         .HasColumnType("int");
@@ -500,10 +1064,126 @@ namespace DienChiNhanh.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BankReferenceCode")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ThanhToan_Ref")
+                        .HasFilter("[BankReferenceCode] IS NOT NULL");
+
                     b.HasIndex("InvoiceId")
                         .IsUnique();
 
                     b.ToTable("Payments", (string)null);
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.ReadingRoute", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AssignedReaderUsername")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("StandardReadingDay")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SubstationId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.HasIndex("SubstationId");
+
+                    b.ToTable("ReadingRoutes", (string)null);
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.Substation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Area")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("CapacityKva")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.ToTable("Substations", (string)null);
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.TariffGroup", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int>("LegacyCustomerType")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("PricingMode")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.ToTable("TariffGroups", (string)null);
                 });
 
             modelBuilder.Entity("DienChiNhanh.Core.Entities.TariffTier", b =>
@@ -514,11 +1194,24 @@ namespace DienChiNhanh.Data.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int>("FromKwh")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("TariffGroupId")
+                        .HasColumnType("int");
+
                     b.Property<int>("TariffVersionId")
                         .HasColumnType("int");
 
                     b.Property<int>("TierOrder")
                         .HasColumnType("int");
+
+                    b.Property<int>("TimeSlot")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("UnitPriceDecimal")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
 
                     b.Property<long>("UnitPriceVnd")
                         .HasColumnType("bigint");
@@ -526,10 +1219,16 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<int?>("UpperBoundKwh")
                         .HasColumnType("int");
 
+                    b.Property<int>("VoltageLevel")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
 
-                    b.HasIndex("TariffVersionId", "TierOrder")
-                        .IsUnique();
+                    b.HasIndex("TariffGroupId");
+
+                    b.HasIndex("TariffVersionId", "TariffGroupId", "VoltageLevel", "TimeSlot", "TierOrder")
+                        .IsUnique()
+                        .HasFilter("[TariffGroupId] IS NOT NULL");
 
                     b.ToTable("TariffTiers", (string)null);
                 });
@@ -542,14 +1241,33 @@ namespace DienChiNhanh.Data.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ApprovedBy")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
                     b.Property<int>("CustomerType")
                         .HasColumnType("int");
 
+                    b.Property<string>("DecisionNumber")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
                     b.Property<DateOnly>("EffectiveFrom")
                         .HasColumnType("date");
+
+                    b.Property<DateOnly?>("EffectiveTo")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -573,6 +1291,92 @@ namespace DienChiNhanh.Data.Migrations
                     b.ToTable("TariffVersions", (string)null);
                 });
 
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.AppUser", b =>
+                {
+                    b.HasOne("DienChiNhanh.Core.Entities.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Customer");
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.ContractPurpose", b =>
+                {
+                    b.HasOne("DienChiNhanh.Core.Entities.ElectricityContract", "Contract")
+                        .WithMany("Purposes")
+                        .HasForeignKey("ContractId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DienChiNhanh.Core.Entities.TariffGroup", "TariffGroup")
+                        .WithMany("ContractPurposes")
+                        .HasForeignKey("TariffGroupId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Contract");
+
+                    b.Navigation("TariffGroup");
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.CustomerRequest", b =>
+                {
+                    b.HasOne("DienChiNhanh.Core.Entities.Customer", "Customer")
+                        .WithMany("Requests")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Customer");
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.CutoffOrder", b =>
+                {
+                    b.HasOne("DienChiNhanh.Core.Entities.ElectricityContract", "Contract")
+                        .WithMany()
+                        .HasForeignKey("ContractId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("DienChiNhanh.Core.Entities.Invoice", "Invoice")
+                        .WithMany("CutoffOrders")
+                        .HasForeignKey("InvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Contract");
+
+                    b.Navigation("Invoice");
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.ElectricityContract", b =>
+                {
+                    b.HasOne("DienChiNhanh.Core.Entities.Customer", "Customer")
+                        .WithMany("Contracts")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DienChiNhanh.Core.Entities.ReadingRoute", "ReadingRoute")
+                        .WithMany("Contracts")
+                        .HasForeignKey("ReadingRouteId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("ReadingRoute");
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.InspectionTicket", b =>
+                {
+                    b.HasOne("DienChiNhanh.Core.Entities.MeterReading", "MeterReading")
+                        .WithMany("InspectionTickets")
+                        .HasForeignKey("MeterReadingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("MeterReading");
+                });
+
             modelBuilder.Entity("DienChiNhanh.Core.Entities.Invoice", b =>
                 {
                     b.HasOne("DienChiNhanh.Core.Entities.BillingPeriod", "BillingPeriod")
@@ -580,6 +1384,11 @@ namespace DienChiNhanh.Data.Migrations
                         .HasForeignKey("BillingPeriodId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("DienChiNhanh.Core.Entities.ElectricityContract", "Contract")
+                        .WithMany("Invoices")
+                        .HasForeignKey("ContractId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("DienChiNhanh.Core.Entities.Meter", "Meter")
                         .WithMany("Invoices")
@@ -593,6 +1402,11 @@ namespace DienChiNhanh.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("DienChiNhanh.Core.Entities.Invoice", "OriginalInvoice")
+                        .WithMany()
+                        .HasForeignKey("OriginalInvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("DienChiNhanh.Core.Entities.TariffVersion", "TariffVersion")
                         .WithMany("Invoices")
                         .HasForeignKey("TariffVersionId")
@@ -601,9 +1415,13 @@ namespace DienChiNhanh.Data.Migrations
 
                     b.Navigation("BillingPeriod");
 
+                    b.Navigation("Contract");
+
                     b.Navigation("Meter");
 
                     b.Navigation("MeterReading");
+
+                    b.Navigation("OriginalInvoice");
 
                     b.Navigation("TariffVersion");
                 });
@@ -621,11 +1439,18 @@ namespace DienChiNhanh.Data.Migrations
 
             modelBuilder.Entity("DienChiNhanh.Core.Entities.Meter", b =>
                 {
+                    b.HasOne("DienChiNhanh.Core.Entities.ElectricityContract", "Contract")
+                        .WithMany("Meters")
+                        .HasForeignKey("ContractId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("DienChiNhanh.Core.Entities.Customer", "Customer")
                         .WithMany("Meters")
                         .HasForeignKey("CustomerId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Contract");
 
                     b.Navigation("Customer");
                 });
@@ -676,6 +1501,24 @@ namespace DienChiNhanh.Data.Migrations
                     b.Navigation("OldMeter");
                 });
 
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.NotificationLog", b =>
+                {
+                    b.HasOne("DienChiNhanh.Core.Entities.Customer", "Customer")
+                        .WithMany("Notifications")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DienChiNhanh.Core.Entities.Invoice", "Invoice")
+                        .WithMany()
+                        .HasForeignKey("InvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("Invoice");
+                });
+
             modelBuilder.Entity("DienChiNhanh.Core.Entities.Payment", b =>
                 {
                     b.HasOne("DienChiNhanh.Core.Entities.Invoice", "Invoice")
@@ -687,13 +1530,31 @@ namespace DienChiNhanh.Data.Migrations
                     b.Navigation("Invoice");
                 });
 
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.ReadingRoute", b =>
+                {
+                    b.HasOne("DienChiNhanh.Core.Entities.Substation", "Substation")
+                        .WithMany("Routes")
+                        .HasForeignKey("SubstationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Substation");
+                });
+
             modelBuilder.Entity("DienChiNhanh.Core.Entities.TariffTier", b =>
                 {
+                    b.HasOne("DienChiNhanh.Core.Entities.TariffGroup", "TariffGroup")
+                        .WithMany("Tiers")
+                        .HasForeignKey("TariffGroupId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("DienChiNhanh.Core.Entities.TariffVersion", "TariffVersion")
                         .WithMany("Tiers")
                         .HasForeignKey("TariffVersionId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("TariffGroup");
 
                     b.Navigation("TariffVersion");
                 });
@@ -707,11 +1568,28 @@ namespace DienChiNhanh.Data.Migrations
 
             modelBuilder.Entity("DienChiNhanh.Core.Entities.Customer", b =>
                 {
+                    b.Navigation("Contracts");
+
                     b.Navigation("Meters");
+
+                    b.Navigation("Notifications");
+
+                    b.Navigation("Requests");
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.ElectricityContract", b =>
+                {
+                    b.Navigation("Invoices");
+
+                    b.Navigation("Meters");
+
+                    b.Navigation("Purposes");
                 });
 
             modelBuilder.Entity("DienChiNhanh.Core.Entities.Invoice", b =>
                 {
+                    b.Navigation("CutoffOrders");
+
                     b.Navigation("Lines");
 
                     b.Navigation("Payment");
@@ -726,7 +1604,26 @@ namespace DienChiNhanh.Data.Migrations
 
             modelBuilder.Entity("DienChiNhanh.Core.Entities.MeterReading", b =>
                 {
+                    b.Navigation("InspectionTickets");
+
                     b.Navigation("Invoice");
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.ReadingRoute", b =>
+                {
+                    b.Navigation("Contracts");
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.Substation", b =>
+                {
+                    b.Navigation("Routes");
+                });
+
+            modelBuilder.Entity("DienChiNhanh.Core.Entities.TariffGroup", b =>
+                {
+                    b.Navigation("ContractPurposes");
+
+                    b.Navigation("Tiers");
                 });
 
             modelBuilder.Entity("DienChiNhanh.Core.Entities.TariffVersion", b =>

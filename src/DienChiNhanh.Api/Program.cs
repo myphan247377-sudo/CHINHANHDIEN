@@ -5,6 +5,7 @@ using DienChiNhanh.Api.Hubs;
 using DienChiNhanh.Api.Security;
 using DienChiNhanh.Core.Billing;
 using DienChiNhanh.Core.Entities;
+using DienChiNhanh.Core.Security;
 using DienChiNhanh.Data;
 using DienChiNhanh.Data.Models;
 using DienChiNhanh.Data.Services;
@@ -34,6 +35,12 @@ builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<AuditService>();
 builder.Services.AddSingleton<AiAssistantService>();
 builder.Services.AddSingleton<MeterOcrService>();
+builder.Services.AddSingleton<ContractService>();
+builder.Services.AddSingleton<InspectionService>();
+builder.Services.AddSingleton<EInvoiceService>();
+builder.Services.AddSingleton<VietQrPaymentService>();
+builder.Services.AddSingleton<DebtCutoffService>();
+builder.Services.AddSingleton<CustomerPortalService>();
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<IBranchRealtimeNotifier, SignalRBranchRealtimeNotifier>();
 
@@ -87,6 +94,16 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("MeterOps", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.MeterReader)));
     options.AddPolicy("BillingOps", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.BillingClerk)));
     options.AddPolicy("CashierOps", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.Cashier)));
+    options.AddPolicy("DirectorOrAdmin", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.BranchDirector)));
+    options.AddPolicy("BusinessOrDirector", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.BillingClerk), nameof(UserRole.BranchDirector)));
+    options.AddPolicy("MeterOrBusiness", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.MeterReader), nameof(UserRole.BillingClerk)));
+    options.AddPolicy("ReportAccess", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.BillingClerk), nameof(UserRole.Cashier), nameof(UserRole.BranchDirector)));
+    options.AddPolicy("InternalStaff", policy => policy.RequireRole(
+        nameof(UserRole.Admin),
+        nameof(UserRole.MeterReader),
+        nameof(UserRole.BillingClerk),
+        nameof(UserRole.Cashier),
+        nameof(UserRole.BranchDirector)));
 });
 
 builder.Services.AddSignalR()
@@ -117,10 +134,11 @@ app.Use(async (context, next) =>
     }
     catch (DomainValidationException ex)
     {
-        var statusCode = ex.FieldName is not null &&
-                         ex.FieldName.Contains("RowVersion", StringComparison.OrdinalIgnoreCase)
-            ? StatusCodes.Status409Conflict
-            : StatusCodes.Status400BadRequest;
+        var statusCode = ex.FieldName is not null && ex.FieldName.Equals("AccountLocked", StringComparison.OrdinalIgnoreCase)
+            ? StatusCodes.Status423Locked
+            : ex.FieldName is not null && ex.FieldName.Contains("RowVersion", StringComparison.OrdinalIgnoreCase)
+                ? StatusCodes.Status409Conflict
+                : StatusCodes.Status400BadRequest;
 
         context.Response.StatusCode = statusCode;
         context.Response.ContentType = "application/json; charset=utf-8";
@@ -169,7 +187,7 @@ api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFacto
     return Results.Ok(new
     {
         ok = true,
-        version = "4.2.0",
+        version = "5.0.0",
         server = settings.Server,
         database = settings.Database,
         dbConnected,
@@ -268,24 +286,50 @@ api.MapPost("/auth/login", [AllowAnonymous] async (
     AuditService auditService,
     JwtTokenService jwtService) =>
 {
-    var user = await authService.AuthenticateAsync(req.Username, req.Password);
-    var (token, expiresAtUtc) = jwtService.GenerateToken(user);
-
-    await auditService.LogAsync(
-        user.Username,
-        user.FullName,
-        JwtTokenService.FormatRoleLabel(user.Role),
-        "Auth.Login",
-        "AppUser",
-        user.Username,
-        $"Đăng nhập API với vai trò {JwtTokenService.FormatRoleLabel(user.Role)}.");
-
-    return Results.Ok(new
+    try
     {
-        user,
-        token,
-        expiresAtUtc
-    });
+        var (user, refreshToken, refreshExpiresUtc) = await authService.AuthenticateWithRefreshAsync(req.Username, req.Password);
+        var (token, expiresAtUtc) = jwtService.GenerateToken(user);
+
+        await auditService.LogAsync(
+            user.Username,
+            user.FullName,
+            JwtTokenService.FormatRoleLabel(user.Role),
+            "Auth.Login",
+            "AppUser",
+            user.Username,
+            $"Đăng nhập API với vai trò {JwtTokenService.FormatRoleLabel(user.Role)}.");
+
+        return Results.Ok(new
+        {
+            user,
+            token,
+            expiresAtUtc,
+            refreshToken,
+            refreshExpiresAtUtc = refreshExpiresUtc
+        });
+    }
+    catch (DomainValidationException ex) when (ex.FieldName is "Password" or "AccountLocked")
+    {
+        try
+        {
+            var action = ex.FieldName == "AccountLocked" ? "Auth.AccountLocked" : "Auth.LoginFailed";
+            await auditService.LogAsync(
+                req.Username ?? string.Empty,
+                req.Username ?? string.Empty,
+                "Unknown",
+                action,
+                "AppUser",
+                req.Username ?? string.Empty,
+                ex.Message);
+        }
+        catch
+        {
+            // Không để lỗi audit che lấp lỗi xác thực.
+        }
+
+        throw;
+    }
 });
 
 api.MapPost("/auth/logout", [Authorize] async (
@@ -620,14 +664,615 @@ api.MapPost("/ai/ocr-meter", [Authorize(Policy = "MeterOps")] (
     MeterOcrService ocrService) =>
     ocrService.AnalyzeMeterImageAsync(req));
 
+var v1 = api.MapGroup("/v1");
+
+v1.MapPost("/auth/login", [AllowAnonymous] async (
+    LoginApiRequest req,
+    AuthService authService,
+    AuditService auditService,
+    JwtTokenService jwtService) =>
+{
+    try
+    {
+        var (user, refreshToken, refreshExpiresUtc) = await authService.AuthenticateWithRefreshAsync(req.Username, req.Password);
+        var (token, expiresAtUtc) = jwtService.GenerateToken(user);
+
+        await auditService.LogAsync(
+            user.Username,
+            user.FullName,
+            JwtTokenService.FormatRoleLabel(user.Role),
+            "Auth.Login",
+            "AppUser",
+            user.Username,
+            $"Đăng nhập API v1 với vai trò {JwtTokenService.FormatRoleLabel(user.Role)}.");
+
+        return Results.Ok(new
+        {
+            user,
+            token,
+            expiresAtUtc,
+            refreshToken,
+            refreshExpiresAtUtc = refreshExpiresUtc
+        });
+    }
+    catch (DomainValidationException ex) when (ex.FieldName is "Password" or "AccountLocked")
+    {
+        try
+        {
+            var action = ex.FieldName == "AccountLocked" ? "Auth.AccountLocked" : "Auth.LoginFailed";
+            await auditService.LogAsync(
+                req.Username ?? string.Empty,
+                req.Username ?? string.Empty,
+                "Unknown",
+                action,
+                "AppUser",
+                req.Username ?? string.Empty,
+                ex.Message);
+        }
+        catch
+        {
+            // Không để lỗi audit che lấp lỗi xác thực.
+        }
+
+        throw;
+    }
+});
+
+v1.MapPost("/auth/refresh", [AllowAnonymous] async (
+    RefreshTokenApiRequest req,
+    AuthService authService,
+    JwtTokenService jwtService) =>
+{
+    var (user, refreshToken, refreshExpiresUtc) = await authService.RefreshTokenAsync(req.RefreshToken);
+    var (token, expiresAtUtc) = jwtService.GenerateToken(user);
+    return Results.Ok(new
+    {
+        user,
+        token,
+        expiresAtUtc,
+        refreshToken,
+        refreshExpiresAtUtc = refreshExpiresUtc
+    });
+});
+
+v1.MapGet("/catalog", [Authorize] (ContractService contractService) =>
+    contractService.GetCatalogAsync());
+
+v1.MapGet("/customers", [Authorize(Policy = "InternalStaff")] (
+    string? searchText,
+    bool? activeOnly,
+    CustomerMeterService customerService) =>
+    customerService.SearchAsync(searchText, activeOnly ?? false));
+
+v1.MapPost("/customers", [Authorize(Policy = "BusinessOrDirector")] async (
+    SaveCustomerMeterRequest req,
+    HttpContext ctx,
+    CustomerMeterService customerService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var saved = await customerService.SaveAsync(req);
+    var summary = $"{(req.CustomerId.HasValue ? "Cập nhật" : "Tạo mới")} hộ {saved.CustomerCode} ({saved.FullName}) – Công tơ {saved.MeterSerialNumber}.";
+    await auditService.LogWithDiffAsync(actor.Username, actor.FullName, actor.RoleLabel, "Customer.Save", "Customer", saved.CustomerCode, summary, JsonSerializer.Serialize(req), JsonSerializer.Serialize(saved));
+    await notifier.NotifyChangedAsync("customers", summary, actor.Username);
+    return Results.Ok(saved);
+});
+
+v1.MapGet("/contracts", [Authorize(Policy = "InternalStaff")] (
+    string? searchText,
+    ContractService contractService) =>
+    contractService.GetContractsAsync(searchText));
+
+v1.MapPost("/contracts", [Authorize(Policy = "BusinessOrDirector")] async (
+    SaveContractRequest req,
+    HttpContext ctx,
+    ContractService contractService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var saved = await contractService.SaveContractAsync(req);
+    var summary = $"{(req.Id.HasValue ? "Cập nhật" : "Tạo mới")} hợp đồng {saved.ContractNumber} cho KH {saved.CustomerCode} ({saved.HouseholdCount} hộ).";
+    await auditService.LogWithDiffAsync(actor.Username, actor.FullName, actor.RoleLabel, "Contract.Save", "ElectricityContract", saved.ContractNumber, summary, JsonSerializer.Serialize(req), JsonSerializer.Serialize(saved));
+    await notifier.NotifyChangedAsync("contracts", summary, actor.Username);
+    return Results.Ok(saved);
+});
+
+v1.MapGet("/meters/expiring", [Authorize(Policy = "InternalStaff")] (
+    int? withinDays,
+    ContractService contractService) =>
+    contractService.GetMetersExpiringCalibrationAsync(withinDays ?? 30));
+
+v1.MapPost("/meters/replace", [Authorize(Policy = "MeterOrBusiness")] async (
+    ReplaceMeterRequest req,
+    HttpContext ctx,
+    CustomerMeterService customerService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var replaced = await customerService.ReplaceMeterAsync(req);
+    var summary = $"Đổi công tơ cho {replaced.CustomerCode} kỳ {PeriodHelper.FormatPeriod(replaced.PeriodYear, replaced.PeriodMonth)}: {replaced.OldMeterSerial} -> {replaced.NewMeterSerial}.";
+    await auditService.LogWithDiffAsync(actor.Username, actor.FullName, actor.RoleLabel, "Meter.Replace", "MeterReplacement", $"{replaced.CustomerCode}:{replaced.NewMeterSerial}", summary, JsonSerializer.Serialize(req), JsonSerializer.Serialize(replaced));
+    await notifier.NotifyChangedAsync("meters", summary, actor.Username);
+    return Results.Ok(replaced);
+});
+
+v1.MapPost("/readings/advanced", [Authorize(Policy = "MeterOps")] async (
+    SaveAdvancedReadingRequest req,
+    HttpContext ctx,
+    InspectionService inspectionService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var saved = await inspectionService.SaveAdvancedReadingAsync(req);
+    var summary = $"Ghi chỉ số nâng cao công tơ ID={req.MeterId} kỳ {PeriodHelper.FormatPeriod(req.Year, req.Month)}: {saved.OldIndex} -> {saved.NewIndex} ({saved.ConsumptionKwh} kWh).";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Reading.SaveAdvanced", "MeterReading", $"{req.MeterId}:{PeriodHelper.FormatPeriod(req.Year, req.Month)}", summary);
+    await notifier.NotifyChangedAsync("readings", summary, actor.Username);
+    return Results.Ok(new
+    {
+        readingId = saved.Id,
+        meterId = saved.MeterId,
+        oldIndex = saved.OldIndex,
+        newIndex = saved.NewIndex,
+        consumptionKwh = saved.ConsumptionKwh,
+        approvalStatus = saved.ApprovalStatus,
+        anomalyReason = saved.AnomalyReason,
+        deviationPercent = saved.DeviationPercent,
+        status = saved.Status,
+        rowVersion = saved.RowVersion.Length > 0 ? Convert.ToBase64String(saved.RowVersion) : null
+    });
+});
+
+v1.MapPost("/readings/sync-amr", [Authorize(Policy = "MeterOrBusiness")] async (
+    SyncAmrApiRequest req,
+    HttpContext ctx,
+    InspectionService inspectionService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var res = await inspectionService.SyncAmrReadingsAsync(req.Year, req.Month, req.ReadingRouteId);
+    var summary = $"Đồng bộ AMR kỳ {PeriodHelper.FormatPeriod(req.Year, req.Month)}: lưu {res.SavedCount}, bất thường {res.AnomalyCount}, bỏ qua {res.SkippedCount}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Reading.SyncAmr", "BillingPeriod", PeriodHelper.FormatPeriod(req.Year, req.Month), summary);
+    await notifier.NotifyChangedAsync("readings", summary, actor.Username);
+    return Results.Ok(res);
+});
+
+v1.MapPost("/readings/batch", [Authorize(Policy = "MeterOps")] async (
+    BatchReadingSyncRequest req,
+    HttpContext ctx,
+    InspectionService inspectionService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var res = await inspectionService.SyncOfflineBatchAsync(req);
+    var summary = $"Đồng bộ batch offline kỳ {PeriodHelper.FormatPeriod(req.Year, req.Month)}: lưu {res.SavedCount}, bất thường {res.AnomalyCount}, bỏ qua {res.SkippedCount}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Reading.BatchSync", "BillingPeriod", PeriodHelper.FormatPeriod(req.Year, req.Month), summary);
+    await notifier.NotifyChangedAsync("readings", summary, actor.Username);
+    return Results.Ok(res);
+});
+
+v1.MapGet("/readings/anomalies", [Authorize(Policy = "InternalStaff")] (
+    int year,
+    int month,
+    InspectionService inspectionService) =>
+    inspectionService.GetAnomaliesAsync(year, month));
+
+v1.MapPost("/readings/inspections", [Authorize(Policy = "MeterOrBusiness")] async (
+    CreateInspectionTicketRequest req,
+    HttpContext ctx,
+    InspectionService inspectionService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var ticket = await inspectionService.CreateInspectionTicketAsync(req);
+    var summary = $"Tạo phiếu kiểm tra hiện trường {ticket.TicketCode} cho chỉ số ID={req.MeterReadingId}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Inspection.Create", "InspectionTicket", ticket.TicketCode, summary);
+    await notifier.NotifyChangedAsync("inspections", summary, actor.Username);
+    return Results.Ok(ticket);
+});
+
+v1.MapPost("/readings/{id:int}/approve", [Authorize(Policy = "BusinessOrDirector")] async (
+    int id,
+    HttpContext ctx,
+    InspectionService inspectionService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    ApproveReadingApiRequest? body = null;
+    if (ctx.Request.ContentLength > 0)
+    {
+        body = await ctx.Request.ReadFromJsonAsync<ApproveReadingApiRequest>();
+    }
+
+    var approved = await inspectionService.ApproveReadingAsync(new ApproveReadingRequest(
+        ReadingId: id,
+        ApprovedBy: actor.Username,
+        ConfirmedNewIndex: body?.ConfirmedNewIndex,
+        FieldFindings: body?.FieldFindings,
+        EvidencePhotoUrl: body?.EvidencePhotoUrl,
+        IsRollover: body?.IsRollover));
+
+    var summary = $"Phê duyệt chỉ số bất thường ID={id} ({approved.ConsumptionKwh} kWh).";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Reading.Approve", "MeterReading", id.ToString(), summary);
+    await notifier.NotifyChangedAsync("readings", summary, actor.Username);
+    return Results.Ok(new
+    {
+        readingId = approved.Id,
+        newIndex = approved.NewIndex,
+        consumptionKwh = approved.ConsumptionKwh,
+        approvalStatus = approved.ApprovalStatus
+    });
+});
+
+v1.MapGet("/tariffs/versions", [Authorize] (TariffService tariffService) =>
+    tariffService.GetAllAsync());
+
+v1.MapPost("/tariffs/versions", [Authorize(Policy = "DirectorOrAdmin")] async (
+    SaveTariffApiRequest req,
+    HttpContext ctx,
+    TariffService tariffService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var effectiveFrom = req.EffectiveFrom ?? new DateOnly(req.EffectiveYear ?? DateTime.Today.Year, req.EffectiveMonth ?? 1, 1);
+    var saved = await tariffService.SaveAsync(new SaveTariffVersionRequest(
+        Id: req.Id,
+        EffectiveFrom: effectiveFrom,
+        SourceLabel: req.SourceLabel,
+        VatBasisPoints: req.VatBasisPoints,
+        Tiers: req.Tiers,
+        CustomerType: req.CustomerType,
+        RowVersion: req.RowVersion));
+
+    var summary = $"Lưu biểu giá {saved.SourceLabel} hiệu lực {saved.EffectiveFrom:dd/MM/yyyy} (VAT {(saved.VatBasisPoints / 100m):0.##}%).";
+    await auditService.LogWithDiffAsync(actor.Username, actor.FullName, actor.RoleLabel, "Tariff.Save", "TariffVersion", saved.Id.ToString(), summary, JsonSerializer.Serialize(req), JsonSerializer.Serialize(saved));
+    await notifier.NotifyChangedAsync("tariffs", summary, actor.Username);
+    return Results.Ok(saved);
+});
+
+v1.MapPost("/billing/run-draft", [Authorize(Policy = "BillingOps")] async (
+    RunDraftBillingRequest req,
+    HttpContext ctx,
+    EInvoiceService eInvoiceService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var res = await eInvoiceService.RunDraftBillingAsync(req);
+    var summary = $"Tính hóa đơn nháp kỳ {PeriodHelper.FormatPeriod(req.Year, req.Month)}: tạo {res.CreatedCount}, bỏ qua {res.SkippedCount}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Billing.RunDraft", "BillingPeriod", PeriodHelper.FormatPeriod(req.Year, req.Month), summary);
+    await notifier.NotifyChangedAsync("invoices", summary, actor.Username);
+    return Results.Ok(res);
+});
+
+v1.MapPost("/billing/publish", [Authorize(Policy = "BillingOps")] async (
+    PublishEInvoicesRequest req,
+    HttpContext ctx,
+    EInvoiceService eInvoiceService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var res = await eInvoiceService.PublishEInvoicesAsync(req);
+    var summary = $"Phát hành CQT kỳ {PeriodHelper.FormatPeriod(req.Year, req.Month)}: thành công {res.PublishedCount}, chờ mã CQT {res.PendingTaxCodeCount}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Billing.Publish", "BillingPeriod", PeriodHelper.FormatPeriod(req.Year, req.Month), summary);
+    await notifier.NotifyChangedAsync("invoices", summary, actor.Username);
+    return Results.Ok(res);
+});
+
+v1.MapPost("/billing/retry-tax", [Authorize(Policy = "BillingOps")] async (
+    RetryTaxApiRequest req,
+    HttpContext ctx,
+    EInvoiceService eInvoiceService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var res = await eInvoiceService.RetryPendingTaxCodesAsync(req.Year, req.Month);
+    var summary = $"Retry cấp mã CQT kỳ {PeriodHelper.FormatPeriod(req.Year, req.Month)}: thành công {res.PublishedCount}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Billing.RetryTax", "BillingPeriod", PeriodHelper.FormatPeriod(req.Year, req.Month), summary);
+    await notifier.NotifyChangedAsync("invoices", summary, actor.Username);
+    return Results.Ok(res);
+});
+
+v1.MapGet("/invoices/{id:int}/pdf", [AllowAnonymous] async (
+    int id,
+    EInvoiceService eInvoiceService) =>
+{
+    var html = await eInvoiceService.RenderInvoiceHtmlAsync(id);
+    return Results.Content(html, "text/html; charset=utf-8");
+});
+
+v1.MapGet("/invoices/{id:int}/xml", [AllowAnonymous] async (
+    int id,
+    EInvoiceService eInvoiceService) =>
+{
+    var xml = await eInvoiceService.GetInvoiceXmlAsync(id);
+    return Results.Content(xml, "application/xml; charset=utf-8");
+});
+
+v1.MapPost("/invoices/{id:int}/adjust", [Authorize(Policy = "BillingOps")] async (
+    int id,
+    AdjustInvoiceApiRequest req,
+    HttpContext ctx,
+    EInvoiceService eInvoiceService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var adjusted = await eInvoiceService.CreateAdjustmentInvoiceAsync(new CreateAdjustmentInvoiceRequest(
+        OriginalInvoiceId: id,
+        Kind: req.Kind,
+        SurchargeVnd: req.SurchargeVnd,
+        RefundVnd: req.RefundVnd,
+        Reason: req.Reason));
+    var summary = $"Lập hóa đơn điều chỉnh/thay thế {adjusted.InvoiceNumber} cho hóa đơn gốc ID={id}.";
+    await auditService.LogWithDiffAsync(actor.Username, actor.FullName, actor.RoleLabel, "Invoice.Adjust", "Invoice", adjusted.InvoiceNumber, summary, JsonSerializer.Serialize(req), JsonSerializer.Serialize(adjusted));
+    await notifier.NotifyChangedAsync("invoices", summary, actor.Username);
+    return Results.Ok(adjusted);
+});
+
+v1.MapPost("/payments/create-qr", [Authorize] async (
+    CreateQrApiRequest req,
+    VietQrPaymentService vietQrPaymentService) =>
+    Results.Ok(await vietQrPaymentService.CreateDynamicQrAsync(req.InvoiceId)));
+
+v1.MapPost("/payments/webhook", [AllowAnonymous] async (
+    BankWebhookRequest req,
+    HttpContext ctx,
+    IConfiguration configuration,
+    VietQrPaymentService vietQrPaymentService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var signature = ctx.Request.Headers["X-Signature"].FirstOrDefault()
+        ?? ctx.Request.Headers["X-Webhook-Signature"].FirstOrDefault();
+    var secret = configuration["Payment:WebhookSecret"];
+    var res = await vietQrPaymentService.ProcessBankWebhookAsync(req, signature, secret);
+    if (res.StatusCode == StatusCodes.Status200OK)
+    {
+        var summary = $"Webhook VietQR gạch nợ hóa đơn ID={req.InvoiceId} số tiền {CurrencyFormatter.FormatVnd(req.AmountVnd)} ({req.BankReferenceCode}).";
+        await auditService.LogAsync("webhook", "VietQR Sandbox", "System", "Payment.Webhook", "Invoice", req.InvoiceId.ToString(), summary);
+        await notifier.NotifyChangedAsync("payments", summary, "webhook");
+    }
+
+    return Results.Json(res, statusCode: res.StatusCode);
+});
+
+v1.MapPost("/payments/counter", [Authorize(Policy = "CashierOps")] async (
+    RecordPaymentApiRequest req,
+    HttpContext ctx,
+    PaymentService paymentService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var payment = await paymentService.RecordFullPaymentAsync(req.InvoiceId, note: req.Note, paymentMethod: req.PaymentMethod);
+    var summary = $"Thu tại quầy {CurrencyFormatter.FormatVnd(payment.AmountVnd)} phiếu {payment.InvoiceNumber}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Payment.Counter", "Payment", payment.InvoiceNumber, summary);
+    await notifier.NotifyChangedAsync("payments", summary, actor.Username);
+    return Results.Ok(payment);
+});
+
+v1.MapPost("/payments/reconcile", [Authorize(Policy = "CashierOps")] async (
+    ReconcileStatementApiRequest req,
+    HttpContext ctx,
+    VietQrPaymentService vietQrPaymentService,
+    AuditService auditService) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var result = await vietQrPaymentService.ReconcileBankStatementAsync(req.Rows);
+    var summary = $"Đối soát sao kê ngân hàng: khớp {result.MatchedCount}, lệch {result.MismatchCount}, chưa khớp {result.UnmatchedCount}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Payment.Reconcile", "Payment", DateTime.UtcNow.ToString("yyyyMMdd"), summary);
+    return Results.Ok(result);
+});
+
+v1.MapGet("/cutoffs", [Authorize(Policy = "InternalStaff")] (
+    CutoffOrderStatus? status,
+    DebtCutoffService debtCutoffService) =>
+    debtCutoffService.GetCutoffOrdersAsync(status));
+
+v1.MapPost("/cutoffs/scan-overdue", [Authorize(Policy = "CashierOps")] async (
+    HttpContext ctx,
+    DebtCutoffService debtCutoffService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    ScanOverdueApiRequest? body = null;
+    if (ctx.Request.ContentLength > 0)
+    {
+        body = await ctx.Request.ReadFromJsonAsync<ScanOverdueApiRequest>();
+    }
+
+    var res = await debtCutoffService.ScanOverdueAndRemindAsync(body?.AsOfDate);
+    var summary = $"Quét quá hạn: đánh dấu {res.MarkedOverdueCount}, nhắc lần 1: {res.Reminder1SentCount}, nhắc lần 2: {res.Reminder2SentCount}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Debt.ScanOverdue", "Invoice", DateTime.UtcNow.ToString("yyyyMMdd"), summary);
+    await notifier.NotifyChangedAsync("cutoffs", summary, actor.Username);
+    return Results.Ok(res);
+});
+
+v1.MapPost("/cutoffs/issue", [Authorize(Policy = "BillingOps")] async (
+    IssueCutoffApiRequest req,
+    HttpContext ctx,
+    DebtCutoffService debtCutoffService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var order = await debtCutoffService.ProposeCutoffAsync(new ProposeCutoffRequest(req.InvoiceId, actor.Username, req.Note));
+    var summary = $"Đề xuất lệnh cắt điện {order.OrderCode} cho KH {order.CustomerCode}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Cutoff.Propose", "CutoffOrder", order.OrderCode, summary);
+    await notifier.NotifyChangedAsync("cutoffs", summary, actor.Username);
+    return Results.Ok(order);
+});
+
+v1.MapPost("/cutoffs/{id:int}/approve", [Authorize(Policy = "DirectorOrAdmin")] async (
+    int id,
+    HttpContext ctx,
+    DebtCutoffService debtCutoffService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var order = await debtCutoffService.ApproveCutoffAsync(id, actor.Username);
+    var summary = $"Phê duyệt lệnh cắt điện {order.OrderCode}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Cutoff.Approve", "CutoffOrder", order.OrderCode, summary);
+    await notifier.NotifyChangedAsync("cutoffs", summary, actor.Username);
+    return Results.Ok(order);
+});
+
+v1.MapPost("/cutoffs/{id:int}/execute", [Authorize(Policy = "MeterOps")] async (
+    int id,
+    HttpContext ctx,
+    DebtCutoffService debtCutoffService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    ExecuteCutoffApiRequest? body = null;
+    if (ctx.Request.ContentLength > 0)
+    {
+        body = await ctx.Request.ReadFromJsonAsync<ExecuteCutoffApiRequest>();
+    }
+
+    var res = await debtCutoffService.ExecuteCutoffAsync(new ExecuteCutoffRequest(id, actor.Username, body?.SealCode));
+    var summary = $"Thực thi lệnh cắt điện ID={id}: {res.FinalStatus} ({res.Message}).";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Cutoff.Execute", "CutoffOrder", id.ToString(), summary);
+    await notifier.NotifyChangedAsync("cutoffs", summary, actor.Username);
+    return Results.Ok(res);
+});
+
+v1.MapPost("/cutoffs/{id:int}/reconnect", [Authorize(Policy = "MeterOps")] async (
+    int id,
+    HttpContext ctx,
+    DebtCutoffService debtCutoffService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var order = await debtCutoffService.ExecuteReconnectAsync(id, actor.Username);
+    var summary = $"Đóng điện trở lại theo lệnh {order.OrderCode}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Cutoff.Reconnect", "CutoffOrder", order.OrderCode, summary);
+    await notifier.NotifyChangedAsync("cutoffs", summary, actor.Username);
+    return Results.Ok(order);
+});
+
+v1.MapGet("/reports/dashboard", [Authorize(Policy = "ReportAccess")] (
+    int year,
+    int month,
+    DashboardService dashboardService) =>
+    dashboardService.GetOverviewAsync(year, month));
+
+v1.MapGet("/reports/vat-aging", [Authorize(Policy = "ReportAccess")] (
+    int year,
+    int month,
+    CustomerPortalService customerPortalService) =>
+    customerPortalService.GetVatAndDebtAgingReportAsync(year, month));
+
+v1.MapGet("/notifications", [Authorize(Policy = "InternalStaff")] (
+    int? customerId,
+    int? limit,
+    CustomerPortalService customerPortalService) =>
+    customerPortalService.GetNotificationsAsync(customerId, limit ?? 100));
+
+v1.MapGet("/audit-logs", [Authorize(Policy = "AdminOnly")] (
+    string? searchText,
+    string? action,
+    int? limit,
+    AuditService auditService) =>
+    auditService.QueryAsync(searchText, action, limit ?? 200));
+
+v1.MapGet("/portal/overview", [AllowAnonymous] (
+    string customerCode,
+    CustomerPortalService customerPortalService) =>
+    customerPortalService.GetOverviewAsync(customerCode));
+
+v1.MapGet("/portal/estimate", [AllowAnonymous] (
+    int kwh,
+    int? householdCount,
+    CustomerPortalService customerPortalService) =>
+    customerPortalService.EstimateBillAsync(kwh, householdCount ?? 1));
+
+v1.MapGet("/portal/requests", [Authorize(Policy = "BusinessOrDirector")] (
+    CustomerRequestStatus? status,
+    CustomerPortalService customerPortalService) =>
+    customerPortalService.GetRequestsAsync(status));
+
+v1.MapPost("/portal/requests", [AllowAnonymous] async (
+    SubmitCustomerRequestDto req,
+    CustomerPortalService customerPortalService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var created = await customerPortalService.SubmitRequestAsync(req);
+    await notifier.NotifyChangedAsync("requests", $"Tiếp nhận yêu cầu khách hàng {created.RequestCode}.", "portal");
+    return Results.Ok(created);
+});
+
+v1.MapPost("/portal/requests/{id:int}/resolve", [Authorize(Policy = "BusinessOrDirector")] async (
+    int id,
+    ResolveCustomerRequestApi req,
+    HttpContext ctx,
+    CustomerPortalService customerPortalService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var resolved = await customerPortalService.ResolveRequestAsync(id, req.ResponseNote);
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "PortalRequest.Resolve", "CustomerRequest", resolved.RequestCode, $"Xử lý yêu cầu {resolved.RequestCode}.");
+    await notifier.NotifyChangedAsync("requests", $"Đã xử lý yêu cầu {resolved.RequestCode}.", actor.Username);
+    return Results.Ok(resolved);
+});
+
+v1.MapPost("/portal/create-qr", [AllowAnonymous] async (
+    CreateQrApiRequest req,
+    VietQrPaymentService vietQrPaymentService) =>
+    Results.Ok(await vietQrPaymentService.CreateDynamicQrAsync(req.InvoiceId)));
+
+v1.MapPost("/portal/simulate-vietqr-pay", [AllowAnonymous] async (
+    CreateQrApiRequest req,
+    IConfiguration configuration,
+    VietQrPaymentService vietQrPaymentService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var qr = await vietQrPaymentService.CreateDynamicQrAsync(req.InvoiceId);
+    var secret = configuration["Payment:WebhookSecret"] ?? "DienChiNhanh-VietQR-HMAC-Secret-2026!";
+    var payload = $"{qr.BankReferenceCode}|{qr.InvoiceId}|{qr.AmountVnd}";
+    var signature = HmacHelper.ComputeSha256Hex(payload, secret);
+    var res = await vietQrPaymentService.ProcessBankWebhookAsync(
+        new BankWebhookRequest(qr.BankReferenceCode, qr.InvoiceId, qr.AmountVnd, "Thanh toán trực tuyến trên Cổng KH"),
+        signature,
+        secret);
+    if (res.StatusCode == StatusCodes.Status200OK)
+    {
+        var summary = $"Cổng KH thanh toán VietQR hóa đơn {qr.InvoiceNumber} ({CurrencyFormatter.FormatVnd(qr.AmountVnd)}).";
+        await auditService.LogAsync("portal", "Cổng Khách Hàng", "Khách hàng", "Payment.PortalVietQr", "Invoice", qr.InvoiceNumber, summary);
+        await notifier.NotifyChangedAsync("payments", summary, "portal");
+    }
+
+    return Results.Json(res, statusCode: res.StatusCode);
+});
+
 app.MapHub<BranchHub>("/hubs/branch");
 
 app.Run();
 
 public sealed record LoginApiRequest(string Username, string Password);
+public sealed record RefreshTokenApiRequest(string RefreshToken);
 public sealed record SetActiveApiRequest(bool IsActive);
 public sealed record SaveDraftReadingApiRequest(int MeterId, int Year, int Month, int NewIndex, string? ExpectedRowVersion = null);
 public sealed record ImportReadingsApiRequest(int Year, int Month, IReadOnlyList<ReadingImportRowInput> Rows);
+public sealed record SyncAmrApiRequest(int Year, int Month, int? ReadingRouteId = null);
+public sealed record ApproveReadingApiRequest(int? ConfirmedNewIndex = null, string? FieldFindings = null, string? EvidencePhotoUrl = null, bool? IsRollover = null);
 public sealed record SaveTariffApiRequest(
     int? Id,
     int? EffectiveYear,
@@ -640,6 +1285,14 @@ public sealed record SaveTariffApiRequest(
     string? RowVersion = null);
 public sealed record IssueInvoiceApiRequest(int ReadingId);
 public sealed record IssueAllInvoicesApiRequest(int Year, int Month);
+public sealed record RetryTaxApiRequest(int Year, int Month);
+public sealed record AdjustInvoiceApiRequest(InvoiceKind Kind, long SurchargeVnd, long RefundVnd, string Reason);
+public sealed record CreateQrApiRequest(int InvoiceId);
+public sealed record ReconcileStatementApiRequest(IReadOnlyList<BankStatementRow> Rows);
+public sealed record ScanOverdueApiRequest(DateOnly? AsOfDate = null);
+public sealed record IssueCutoffApiRequest(int InvoiceId, string? Note = null);
+public sealed record ExecuteCutoffApiRequest(string? SealCode = null);
+public sealed record ResolveCustomerRequestApi(string ResponseNote);
 public sealed record RecordPaymentApiRequest(int InvoiceId, string? Note = null, PaymentMethod PaymentMethod = PaymentMethod.Cash);
 
 public partial class Program;

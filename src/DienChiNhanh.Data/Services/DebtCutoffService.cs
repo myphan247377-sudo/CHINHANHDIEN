@@ -1,0 +1,299 @@
+using DienChiNhanh.Core.Billing;
+using DienChiNhanh.Core.Entities;
+using DienChiNhanh.Data.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace DienChiNhanh.Data.Services;
+
+/// <summary>
+/// Use case quét nợ quá hạn (nhắc nợ 5/10 ngày), đề xuất &amp; duyệt ngừng cấp điện (&gt;15 ngày)
+/// và tự động hủy cắt khi khách hàng vừa thanh toán VietQR.
+/// </summary>
+public sealed class DebtCutoffService
+{
+    private readonly IDbContextFactory<AppDbContext> _contextFactory;
+
+    public DebtCutoffService(IDbContextFactory<AppDbContext> contextFactory)
+    {
+        _contextFactory = contextFactory;
+    }
+
+    public async Task<OverdueScanResultDto> ScanOverdueAndRemindAsync(
+        DateOnly? asOfDate = null,
+        CancellationToken cancellationToken = default)
+    {
+        var today = asOfDate ?? DateOnly.FromDateTime(DateTime.Today);
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var unpaid = await db.Invoices
+            .Include(i => i.Payment)
+            .Include(i => i.Meter)
+                .ThenInclude(m => m.Customer)
+            .Where(i => i.Payment == null &&
+                        (i.InvoiceStatus == InvoiceStatus.Unpaid || i.InvoiceStatus == InvoiceStatus.Overdue) &&
+                        i.DueDate < today)
+            .ToListAsync(cancellationToken);
+
+        var markedOverdue = 0;
+        var r1Count = 0;
+        var r2Count = 0;
+
+        foreach (var inv in unpaid)
+        {
+            if (inv.InvoiceStatus == InvoiceStatus.Unpaid)
+            {
+                inv.InvoiceStatus = InvoiceStatus.Overdue;
+                markedOverdue++;
+            }
+
+            var daysOverdue = today.DayNumber - inv.DueDate.DayNumber;
+            var customer = inv.Meter.Customer;
+
+            if (daysOverdue >= 5)
+            {
+                var hasR1 = await db.NotificationLogs.AnyAsync(
+                    n => n.InvoiceId == inv.Id && n.NotificationType == "DEBT_REMINDER_1",
+                    cancellationToken);
+                if (!hasR1)
+                {
+                    db.NotificationLogs.Add(new NotificationLog
+                    {
+                        CustomerId = customer.Id,
+                        InvoiceId = inv.Id,
+                        Channel = NotificationChannel.Sms,
+                        NotificationType = "DEBT_REMINDER_1",
+                        Recipient = string.IsNullOrWhiteSpace(customer.Phone) ? customer.Code : customer.Phone,
+                        Title = $"Nhắc nợ lần 1 – Hóa đơn {inv.InvoiceNumber}",
+                        Content = $"Hóa đơn {inv.InvoiceNumber} ({CurrencyFormatter.FormatVnd(inv.TotalVnd)}) đã quá hạn {daysOverdue} ngày. Quý khách vui lòng thanh toán qua VietQR.",
+                        Status = "SENT_MOCK",
+                        SentAt = DateTime.UtcNow
+                    });
+                    r1Count++;
+                }
+            }
+
+            if (daysOverdue >= 10)
+            {
+                var hasR2 = await db.NotificationLogs.AnyAsync(
+                    n => n.InvoiceId == inv.Id && n.NotificationType == "DEBT_REMINDER_2",
+                    cancellationToken);
+                if (!hasR2)
+                {
+                    db.NotificationLogs.Add(new NotificationLog
+                    {
+                        CustomerId = customer.Id,
+                        InvoiceId = inv.Id,
+                        Channel = NotificationChannel.ZaloOA,
+                        NotificationType = "DEBT_REMINDER_2",
+                        Recipient = string.IsNullOrWhiteSpace(customer.Phone) ? customer.Code : customer.Phone,
+                        Title = $"Cảnh báo ngừng cấp điện (Lần 2) – HĐ {inv.InvoiceNumber}",
+                        Content = $"Hóa đơn {inv.InvoiceNumber} đã quá hạn {daysOverdue} ngày. Quá 15 ngày chi nhánh sẽ phát lệnh ngừng cấp điện theo Luật Điện lực 2024.",
+                        Status = "SENT_MOCK",
+                        SentAt = DateTime.UtcNow
+                    });
+                    r2Count++;
+                }
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        return new OverdueScanResultDto(markedOverdue, r1Count, r2Count);
+    }
+
+    public async Task<CutoffOrderDto> ProposeCutoffAsync(
+        ProposeCutoffRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var inv = await db.Invoices
+            .Include(i => i.Payment)
+            .Include(i => i.Meter)
+                .ThenInclude(m => m.Customer)
+            .FirstOrDefaultAsync(i => i.Id == request.InvoiceId, cancellationToken)
+            ?? throw new DomainValidationException("Không tìm thấy hóa đơn quá hạn.");
+
+        if (inv.Payment is not null || inv.InvoiceStatus == InvoiceStatus.Paid)
+        {
+            throw new DomainValidationException("Hóa đơn đã được thanh toán, không thể lập lệnh ngừng cấp điện.");
+        }
+
+        var existingOpen = await db.CutoffOrders.FirstOrDefaultAsync(
+            o => o.InvoiceId == inv.Id &&
+                 o.OrderType == CutoffOrderType.Cutoff &&
+                 o.Status != CutoffOrderStatus.CancelledPaid &&
+                 o.Status != CutoffOrderStatus.Reconnected,
+            cancellationToken);
+
+        if (existingOpen is not null)
+        {
+            throw new DomainValidationException($"Đã tồn tại lệnh ngừng cấp điện '{existingOpen.OrderCode}' cho hóa đơn này.");
+        }
+
+        var order = new CutoffOrder
+        {
+            InvoiceId = inv.Id,
+            ContractId = inv.ContractId,
+            OrderCode = $"CD-{DateTime.UtcNow:yyyyMMddHHmmss}-{inv.Id}",
+            OrderType = CutoffOrderType.Cutoff,
+            Status = CutoffOrderStatus.Proposed,
+            ProposedBy = string.IsNullOrWhiteSpace(request.ProposedBy) ? "thungan" : request.ProposedBy.Trim(),
+            Note = string.IsNullOrWhiteSpace(request.Note)
+                ? $"Đề xuất ngừng cấp điện do quá hạn thanh toán hóa đơn {inv.InvoiceNumber}."
+                : request.Note.Trim(),
+            CreatedAt = DateTime.UtcNow
+        };
+
+        db.CutoffOrders.Add(order);
+        await db.SaveChangesAsync(cancellationToken);
+
+        return MapDto(order, inv);
+    }
+
+    public async Task<CutoffOrderDto> ApproveCutoffAsync(
+        int orderId,
+        string approvedBy,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var order = await db.CutoffOrders
+            .Include(o => o.Invoice)
+                .ThenInclude(i => i.Meter)
+                    .ThenInclude(m => m.Customer)
+            .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken)
+            ?? throw new DomainValidationException("Không tìm thấy lệnh ngừng cấp điện.");
+
+        order.Status = CutoffOrderStatus.Notified24h;
+        order.ApprovedBy = string.IsNullOrWhiteSpace(approvedBy) ? "giamdoc" : approvedBy.Trim();
+        order.ApprovedAt = DateTime.UtcNow;
+
+        db.NotificationLogs.Add(new NotificationLog
+        {
+            CustomerId = order.Invoice.Meter.CustomerId,
+            InvoiceId = order.InvoiceId,
+            Channel = NotificationChannel.ZaloOA,
+            NotificationType = "CUTOFF_NOTICE_24H",
+            Recipient = order.Invoice.CustomerCodeSnapshot,
+            Title = $"Thông báo ngừng cấp điện trước 24h – {order.OrderCode}",
+            Content = $"Thông báo ngừng cấp điện đối với {order.Invoice.CustomerCodeSnapshot} sau 24 giờ nếu chưa thanh toán hóa đơn {order.Invoice.InvoiceNumber}.",
+            Status = "SENT_MOCK",
+            SentAt = DateTime.UtcNow
+        });
+
+        await db.SaveChangesAsync(cancellationToken);
+        return MapDto(order, order.Invoice);
+    }
+
+    public async Task<ExecuteCutoffResultDto> ExecuteCutoffAsync(
+        ExecuteCutoffRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var order = await db.CutoffOrders
+            .Include(o => o.Invoice)
+                .ThenInclude(i => i.Payment)
+            .Include(o => o.Contract)
+            .FirstOrDefaultAsync(o => o.Id == request.CutoffOrderId, cancellationToken)
+            ?? throw new DomainValidationException("Không tìm thấy lệnh ngừng cấp điện.");
+
+        // Kiểm tra realtime trước khi cắt điện tại hiện trường (TC19)
+        var isPaid = order.Invoice.Payment is not null || order.Invoice.InvoiceStatus == InvoiceStatus.Paid;
+        if (isPaid || order.Status == CutoffOrderStatus.CancelledPaid)
+        {
+            order.Status = CutoffOrderStatus.CancelledPaid;
+            order.Note = $"{order.Note} | ĐÃ NỘP – HỦY CẮT tại hiện trường.".Trim(' ', '|');
+            await db.SaveChangesAsync(cancellationToken);
+
+            return new ExecuteCutoffResultDto(
+                CutoffOrderId: order.Id,
+                FinalStatus: CutoffOrderStatus.CancelledPaid,
+                CancelledDueToPayment: true,
+                Message: "ĐÃ NỘP – HỦY CẮT: Khách hàng vừa thanh toán hóa đơn trước thời điểm thao tác.");
+        }
+
+        order.Status = CutoffOrderStatus.Executed;
+        order.ExecutedBy = string.IsNullOrWhiteSpace(request.ExecutedBy) ? "ghidien" : request.ExecutedBy.Trim();
+        order.ExecutedAt = DateTime.UtcNow;
+        order.SealCode = (request.SealCode ?? string.Empty).Trim();
+
+        if (order.Contract is not null)
+        {
+            order.Contract.Status = ContractStatus.SuspendedForDebt;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        return new ExecuteCutoffResultDto(
+            CutoffOrderId: order.Id,
+            FinalStatus: CutoffOrderStatus.Executed,
+            CancelledDueToPayment: false,
+            Message: $"Đã thực thi ngừng cấp điện theo lệnh {order.OrderCode}.");
+    }
+
+    public async Task<CutoffOrderDto> ExecuteReconnectAsync(
+        int orderId,
+        string executedBy,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var order = await db.CutoffOrders
+            .Include(o => o.Invoice)
+            .Include(o => o.Contract)
+            .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken)
+            ?? throw new DomainValidationException("Không tìm thấy lệnh tái lập cấp điện.");
+
+        order.Status = CutoffOrderStatus.Reconnected;
+        order.ExecutedBy = string.IsNullOrWhiteSpace(executedBy) ? "ghidien" : executedBy.Trim();
+        order.ExecutedAt = DateTime.UtcNow;
+
+        if (order.Contract is not null)
+        {
+            order.Contract.Status = ContractStatus.Active;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        return MapDto(order, order.Invoice);
+    }
+
+    public async Task<IReadOnlyList<CutoffOrderDto>> GetCutoffOrdersAsync(
+        CutoffOrderStatus? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var query = db.CutoffOrders
+            .AsNoTracking()
+            .Include(o => o.Invoice)
+            .AsQueryable();
+
+        if (status.HasValue)
+        {
+            query = query.Where(o => o.Status == status.Value);
+        }
+
+        var rows = await query
+            .OrderByDescending(o => o.CreatedAt)
+            .ThenByDescending(o => o.Id)
+            .ToListAsync(cancellationToken);
+
+        return rows.Select(o => MapDto(o, o.Invoice)).ToList();
+    }
+
+    private static CutoffOrderDto MapDto(CutoffOrder o, Invoice inv) =>
+        new(
+            Id: o.Id,
+            InvoiceId: o.InvoiceId,
+            InvoiceNumber: inv.InvoiceNumber,
+            ContractId: o.ContractId,
+            CustomerCode: inv.CustomerCodeSnapshot,
+            CustomerName: inv.CustomerNameSnapshot,
+            OrderCode: o.OrderCode,
+            OrderType: o.OrderType,
+            Status: o.Status,
+            ProposedBy: o.ProposedBy,
+            ApprovedBy: o.ApprovedBy,
+            ApprovedAt: o.ApprovedAt,
+            ExecutedBy: o.ExecutedBy,
+            ExecutedAt: o.ExecutedAt,
+            SealCode: o.SealCode,
+            Note: o.Note,
+            CreatedAt: o.CreatedAt);
+}

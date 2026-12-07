@@ -235,6 +235,133 @@ public sealed class BranchApiClient : IDisposable, IAsyncDisposable
     public Task<MeterOcrResult> OcrMeterAsync(MeterOcrRequest req) =>
         SendJsonAsync<MeterOcrResult>(HttpMethod.Post, "/api/ai/ocr-meter", req);
 
+    // === Stage 5: Electricity bill ProMax /api/v1/... ===
+    public Task<CatalogOverviewDto> GetCatalogAsync() =>
+        SendJsonAsync<CatalogOverviewDto>(HttpMethod.Get, "/api/v1/catalog");
+
+    public Task<IReadOnlyList<ContractDto>> GetContractsAsync(string? searchText = null)
+    {
+        var query = string.IsNullOrWhiteSpace(searchText) ? "" : $"?searchText={Uri.EscapeDataString(searchText)}";
+        return SendJsonAsync<IReadOnlyList<ContractDto>>(HttpMethod.Get, $"/api/v1/contracts{query}");
+    }
+
+    public Task<ContractDto> SaveContractAsync(SaveContractRequest req) =>
+        SendJsonAsync<ContractDto>(HttpMethod.Post, "/api/v1/contracts", req);
+
+    public Task<IReadOnlyList<ExpiringMeterDto>> GetExpiringMetersAsync(int withinDays = 30) =>
+        SendJsonAsync<IReadOnlyList<ExpiringMeterDto>>(HttpMethod.Get, $"/api/v1/meters/expiring?withinDays={withinDays}");
+
+    public Task<JsonElement> SaveAdvancedReadingAsync(SaveAdvancedReadingRequest req) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/v1/readings/advanced", req);
+
+    public Task<BatchReadingSyncResult> SyncAmrReadingsAsync(int year, int month, int? readingRouteId = null) =>
+        SendJsonAsync<BatchReadingSyncResult>(HttpMethod.Post, "/api/v1/readings/sync-amr", new { year, month, readingRouteId });
+
+    public Task<IReadOnlyList<AnomalyReadingDto>> GetAnomaliesAsync(int year, int month) =>
+        SendJsonAsync<IReadOnlyList<AnomalyReadingDto>>(HttpMethod.Get, $"/api/v1/readings/anomalies?year={year}&month={month}");
+
+    public Task<InspectionTicketDto> CreateInspectionTicketAsync(CreateInspectionTicketRequest req) =>
+        SendJsonAsync<InspectionTicketDto>(HttpMethod.Post, "/api/v1/readings/inspections", req);
+
+    public Task<JsonElement> ApproveReadingAsync(ApproveReadingRequest req) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/v1/readings/{req.ReadingId}/approve", new
+        {
+            confirmedNewIndex = req.ConfirmedNewIndex,
+            fieldFindings = req.FieldFindings,
+            evidencePhotoUrl = req.EvidencePhotoUrl,
+            isRollover = req.IsRollover
+        });
+
+    public Task<DraftBillingResultDto> RunDraftBillingAsync(RunDraftBillingRequest req) =>
+        SendJsonAsync<DraftBillingResultDto>(HttpMethod.Post, "/api/v1/billing/run-draft", req);
+
+    public Task<PublishEInvoicesResultDto> PublishEInvoicesAsync(PublishEInvoicesRequest req) =>
+        SendJsonAsync<PublishEInvoicesResultDto>(HttpMethod.Post, "/api/v1/billing/publish", req);
+
+    public Task<PublishEInvoicesResultDto> RetryPendingTaxCodesAsync(int year, int month) =>
+        SendJsonAsync<PublishEInvoicesResultDto>(HttpMethod.Post, "/api/v1/billing/retry-tax", new { year, month });
+
+    public Task<InvoiceDetailDto> AdjustInvoiceAsync(CreateAdjustmentInvoiceRequest req) =>
+        SendJsonAsync<InvoiceDetailDto>(HttpMethod.Post, $"/api/v1/invoices/{req.OriginalInvoiceId}/adjust", new
+        {
+            kind = req.Kind,
+            surchargeVnd = req.SurchargeVnd,
+            refundVnd = req.RefundVnd,
+            reason = req.Reason
+        });
+
+    public Task<string> GetInvoiceXmlAsync(int invoiceId) =>
+        SendTextAsync(HttpMethod.Get, $"/api/v1/invoices/{invoiceId}/xml");
+
+    public Task<CreateVietQrResponse> CreateDynamicQrAsync(int invoiceId) =>
+        SendJsonAsync<CreateVietQrResponse>(HttpMethod.Post, "/api/v1/payments/create-qr", new { invoiceId });
+
+    public Task<WebhookProcessResult> SimulateVietQrPayAsync(int invoiceId) =>
+        SendJsonAsync<WebhookProcessResult>(HttpMethod.Post, "/api/v1/portal/simulate-vietqr-pay", new { invoiceId }, requireAuth: false);
+
+    public Task<ReconciliationResultDto> ReconcileBankStatementAsync(IReadOnlyList<BankStatementRow> rows) =>
+        SendJsonAsync<ReconciliationResultDto>(HttpMethod.Post, "/api/v1/payments/reconcile", new { rows });
+
+    public Task<IReadOnlyList<CutoffOrderDto>> GetCutoffOrdersAsync(CutoffOrderStatus? status = null)
+    {
+        var query = status.HasValue ? $"?status={status.Value}" : "";
+        return SendJsonAsync<IReadOnlyList<CutoffOrderDto>>(HttpMethod.Get, $"/api/v1/cutoffs{query}");
+    }
+
+    public Task<OverdueScanResultDto> ScanOverdueAsync(DateOnly? asOfDate = null) =>
+        SendJsonAsync<OverdueScanResultDto>(HttpMethod.Post, "/api/v1/cutoffs/scan-overdue", new { asOfDate });
+
+    public Task<CutoffOrderDto> ProposeCutoffAsync(int invoiceId, string? note = null) =>
+        SendJsonAsync<CutoffOrderDto>(HttpMethod.Post, "/api/v1/cutoffs/issue", new { invoiceId, note });
+
+    public Task<CutoffOrderDto> ApproveCutoffAsync(int orderId) =>
+        SendJsonAsync<CutoffOrderDto>(HttpMethod.Post, $"/api/v1/cutoffs/{orderId}/approve", new { });
+
+    public Task<ExecuteCutoffResultDto> ExecuteCutoffAsync(int orderId, string? sealCode = null) =>
+        SendJsonAsync<ExecuteCutoffResultDto>(HttpMethod.Post, $"/api/v1/cutoffs/{orderId}/execute", new { sealCode });
+
+    public Task<CutoffOrderDto> ReconnectCutoffAsync(int orderId) =>
+        SendJsonAsync<CutoffOrderDto>(HttpMethod.Post, $"/api/v1/cutoffs/{orderId}/reconnect", new { });
+
+    public Task<VatAndDebtAgingReportDto> GetVatAndDebtAgingReportAsync(int year, int month) =>
+        SendJsonAsync<VatAndDebtAgingReportDto>(HttpMethod.Get, $"/api/v1/reports/vat-aging?year={year}&month={month}");
+
+    public Task<IReadOnlyList<NotificationLogDto>> GetNotificationsAsync(int? customerId = null, int limit = 100)
+    {
+        var query = customerId.HasValue ? $"?customerId={customerId.Value}&limit={limit}" : $"?limit={limit}";
+        return SendJsonAsync<IReadOnlyList<NotificationLogDto>>(HttpMethod.Get, $"/api/v1/notifications{query}");
+    }
+
+    public Task<IReadOnlyList<CustomerRequestDto>> GetPortalRequestsAsync(CustomerRequestStatus? status = null)
+    {
+        var query = status.HasValue ? $"?status={status.Value}" : "";
+        return SendJsonAsync<IReadOnlyList<CustomerRequestDto>>(HttpMethod.Get, $"/api/v1/portal/requests{query}");
+    }
+
+    public Task<CustomerRequestDto> ResolvePortalRequestAsync(int requestId, string responseNote) =>
+        SendJsonAsync<CustomerRequestDto>(HttpMethod.Post, $"/api/v1/portal/requests/{requestId}/resolve", new { responseNote });
+
+    private async Task<string> SendTextAsync(
+        HttpMethod method,
+        string relativeUrl,
+        CancellationToken cancellationToken = default)
+    {
+        using var req = new HttpRequestMessage(method, $"{_baseUrl}{relativeUrl}");
+        if (!string.IsNullOrEmpty(_jwtToken))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _jwtToken);
+        }
+
+        using var res = await _http.SendAsync(req, cancellationToken);
+        if (!res.IsSuccessStatusCode)
+        {
+            var (err, field) = await TryReadErrorWithFieldAsync(res);
+            throw new DomainValidationException(err ?? $"Yêu cầu API thất bại (HTTP {(int)res.StatusCode}).", field);
+        }
+
+        return await res.Content.ReadAsStringAsync(cancellationToken);
+    }
+
     private async Task ConnectSignalRAsync(CancellationToken cancellationToken)
     {
         await DisconnectSignalRAsync();

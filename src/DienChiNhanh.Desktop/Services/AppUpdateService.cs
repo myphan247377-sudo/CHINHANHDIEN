@@ -26,8 +26,8 @@ public sealed record AppDownloadUpdateResult(
 /// </summary>
 public sealed class AppUpdateService
 {
-    public const string GitHubOwner = "dangbinhduongwork-ai";
-    public const string GitHubRepo = "DienChiNhanh";
+    public const string GitHubOwner = "myphan732005-crypto";
+    public const string GitHubRepo = "DIenChiNhanh";
     public const string ReleasesPageUrl = $"https://github.com/{GitHubOwner}/{GitHubRepo}/releases";
     private const string LatestReleaseApiUrl = $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepo}/releases/latest";
 

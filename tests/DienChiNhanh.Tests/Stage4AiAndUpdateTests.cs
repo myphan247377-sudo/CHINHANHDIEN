@@ -36,29 +36,29 @@ public sealed class Stage4AiAndUpdateTests
         var reportService = new ReportService(scope.ContextFactory);
         var dashboardService = new DashboardService(scope.ContextFactory);
 
-        var kh001 = Assert.Single(await customerService.SearchAsync("KH001"));
-        var kh002 = Assert.Single(await customerService.SearchAsync("KH002"));
+        var kh1 = Assert.Single(await customerService.SearchAsync("PE01001289"));
+        var kh2 = Assert.Single(await customerService.SearchAsync("PE01001290"));
 
-        // KH001: 125 kWh -> 330.000 đ (chưa thu)
-        var r1 = await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, kh001.InitialIndex + 125);
+        // PE01001289: 350 kWh -> 921.348 đ (chưa thu)
+        var r1 = await readingService.SaveDraftReadingAsync(kh1.MeterId, 2026, 11, kh1.InitialIndex + 350);
         await invoiceService.IssueAsync(r1.Id);
 
-        // KH002: 20 kWh -> 44.000 đ (đã thu)
-        var r2 = await readingService.SaveDraftReadingAsync(kh002.MeterId, 2026, 1, kh002.InitialIndex + 20);
+        // PE01001290: 20 kWh -> 41.062 đ (đã thu)
+        var r2 = await readingService.SaveDraftReadingAsync(kh2.MeterId, 2026, 11, kh2.InitialIndex + 20);
         var inv2 = await invoiceService.IssueAsync(r2.Id);
         await paymentService.RecordFullPaymentAsync(inv2.InvoiceId, paymentMethod: PaymentMethod.Cash);
 
         var ai = new AiAssistantService(scope.ContextFactory, dashboardService, readingService, reportService);
         var result = await ai.AskAsync(new AiQueryRequest(
-            Question: "Kỳ 01/2026 còn những hộ nào nợ trên 200.000 đ?",
+            Question: "Kỳ 11/2026 còn những hộ nào nợ trên 200.000 đ?",
             DefaultYear: 2026,
-            DefaultMonth: 1));
+            DefaultMonth: 11));
 
         Assert.Equal("Offline SQL", result.EngineMode);
         Assert.Equal("UnpaidDebt", result.DetectedIntent);
         var row = Assert.Single(result.Rows);
-        Assert.Equal("KH001", row.Col1);
-        Assert.Contains("330.000", row.Col4);
+        Assert.Equal("PE01001289", row.Col1);
+        Assert.Contains("921.348", row.Col4);
     }
 
     [Fact]
@@ -71,23 +71,23 @@ public sealed class Stage4AiAndUpdateTests
         var reportService = new ReportService(scope.ContextFactory);
         var dashboardService = new DashboardService(scope.ContextFactory);
 
-        var kh001 = Assert.Single(await customerService.SearchAsync("KH001"));
+        var kh1 = Assert.Single(await customerService.SearchAsync("PE01001289"));
 
-        var r1 = await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, kh001.InitialIndex + 100);
+        var r1 = await readingService.SaveDraftReadingAsync(kh1.MeterId, 2026, 11, kh1.InitialIndex + 100);
         await invoiceService.IssueAsync(r1.Id);
 
-        var r2 = await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 2, r1.NewIndex + 150);
+        var r2 = await readingService.SaveDraftReadingAsync(kh1.MeterId, 2026, 12, r1.NewIndex + 150);
         await invoiceService.IssueAsync(r2.Id);
 
         var ai = new AiAssistantService(scope.ContextFactory, dashboardService, readingService, reportService);
         var res = await ai.AskAsync(new AiQueryRequest(
-            Question: "So sánh sản lượng điện kỳ 02/2026 với tháng trước",
+            Question: "So sánh sản lượng điện kỳ 12/2026 với tháng trước",
             DefaultYear: 2026,
-            DefaultMonth: 2));
+            DefaultMonth: 12));
 
         Assert.Equal("ComparePeriods", res.DetectedIntent);
         Assert.Equal(2026, res.Year);
-        Assert.Equal(2, res.Month);
+        Assert.Equal(12, res.Month);
         Assert.Contains("150", res.Answer);
         Assert.Contains("+50", res.Answer);
     }
@@ -182,13 +182,13 @@ public sealed class Stage4AiAndUpdateTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         var askRes = await client.PostAsJsonAsync("/api/ai/ask", new AiQueryRequest(
-            Question: "Tổng quan tình hình chi nhánh kỳ 01/2026",
+            Question: "Tổng quan tình hình chi nhánh kỳ 11/2026",
             DefaultYear: 2026,
-            DefaultMonth: 1), JsonOptions);
+            DefaultMonth: 11), JsonOptions);
         Assert.Equal(HttpStatusCode.OK, askRes.StatusCode);
         var aiReply = await askRes.Content.ReadFromJsonAsync<AiQueryResponse>(JsonOptions);
         Assert.NotNull(aiReply);
-        Assert.Contains("01/2026", aiReply!.Answer);
+        Assert.Contains("11/2026", aiReply!.Answer);
 
         var ocrRes = await client.PostAsJsonAsync("/api/ai/ocr-meter", new MeterOcrRequest(
             ImageBase64: Convert.ToBase64String(Encoding.UTF8.GetBytes("meter-img")),
@@ -228,11 +228,11 @@ public sealed class Stage4AiAndUpdateTests
         Assert.Empty(await customerService.SearchAsync("KH901"));
 
         // 2. Công tơ đã có lịch sử ghi điện -> phải chặn xóa
-        var kh001 = Assert.Single(await customerService.SearchAsync("KH001"));
-        await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, kh001.InitialIndex + 50);
+        var kh1 = Assert.Single(await customerService.SearchAsync("PE01001289"));
+        await readingService.SaveDraftReadingAsync(kh1.MeterId, 2026, 11, kh1.InitialIndex + 50);
 
         await Assert.ThrowsAsync<DomainValidationException>(() =>
-            customerService.DeleteMeterAsync(kh001.MeterId));
+            customerService.DeleteMeterAsync(kh1.MeterId));
     }
 
     [Fact]
@@ -479,24 +479,24 @@ public sealed class Stage4AiAndUpdateTests
         {
           "tag_name": "v4.1.0",
           "name": "Phát hành v4.1.0",
-          "html_url": "https://github.com/dangbinhduongwork-ai/DienChiNhanh/releases/tag/v4.1.0",
+          "html_url": "https://github.com/myphan732005-crypto/DIenChiNhanh/releases/tag/v4.1.0",
           "body": "Cải tiến giao diện và trợ lý AI",
           "published_at": "2026-12-02T10:24:37Z",
           "assets": [
             {
               "name": "DienChiNhanh.Api.exe",
               "size": 57086585,
-              "browser_download_url": "https://github.com/dangbinhduongwork-ai/DienChiNhanh/releases/download/v4.1.0/DienChiNhanh.Api.exe"
+              "browser_download_url": "https://github.com/myphan732005-crypto/DIenChiNhanh/releases/download/v4.1.0/DienChiNhanh.Api.exe"
             },
             {
               "name": "DienChiNhanh.Desktop.exe",
               "size": 72382129,
-              "browser_download_url": "https://github.com/dangbinhduongwork-ai/DienChiNhanh/releases/download/v4.1.0/DienChiNhanh.Desktop.exe"
+              "browser_download_url": "https://github.com/myphan732005-crypto/DIenChiNhanh/releases/download/v4.1.0/DienChiNhanh.Desktop.exe"
             },
             {
               "name": "SHA256SUMS.txt",
               "size": 180,
-              "browser_download_url": "https://github.com/dangbinhduongwork-ai/DienChiNhanh/releases/download/v4.1.0/SHA256SUMS.txt"
+              "browser_download_url": "https://github.com/myphan732005-crypto/DIenChiNhanh/releases/download/v4.1.0/SHA256SUMS.txt"
             }
           ]
         }
@@ -505,7 +505,7 @@ public sealed class Stage4AiAndUpdateTests
         var olderClient = UpdateVersionHelper.ParseGitHubReleaseJson(
             releaseJson,
             "4.0.0",
-            "https://github.com/dangbinhduongwork-ai/DienChiNhanh/releases");
+            "https://github.com/myphan732005-crypto/DIenChiNhanh/releases");
 
         Assert.True(olderClient.HasUpdate);
         Assert.Equal("4.1.0", olderClient.LatestVersion);
@@ -517,7 +517,7 @@ public sealed class Stage4AiAndUpdateTests
         var sameClient = UpdateVersionHelper.ParseGitHubReleaseJson(
             releaseJson,
             "4.1.0",
-            "https://github.com/dangbinhduongwork-ai/DienChiNhanh/releases");
+            "https://github.com/myphan732005-crypto/DIenChiNhanh/releases");
         Assert.False(sameClient.HasUpdate);
 
         // Setup.exe được ưu tiên hơn DienChiNhanh.Desktop.exe nếu cùng tồn tại trong Release
@@ -542,7 +542,7 @@ public sealed class Stage4AiAndUpdateTests
         var setupResult = UpdateVersionHelper.ParseGitHubReleaseJson(
             setupReleaseJson,
             "4.1.0",
-            "https://github.com/dangbinhduongwork-ai/DienChiNhanh/releases");
+            "https://github.com/myphan732005-crypto/DIenChiNhanh/releases");
         Assert.Equal("DienChiNhanh-win-Setup.exe", setupResult.DownloadAssetName);
         Assert.Equal(75000000L, setupResult.DownloadSizeBytes);
     }

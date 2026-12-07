@@ -1,40 +1,48 @@
-# Kịch bản Demo 5 phút, Dàn ý Slide & Phân công Nhóm
+# Kịch bản Demo Bảo vệ, Dàn ý Slide & Phân công Nhóm 1 (`N1.docx`)
 
-## 1. Kịch bản Demo trực tiếp (5 phút)
+**Hệ thống:** Electricity bill ProMax (`DienChiNhanh`)  
+**Đơn vị:** Nhóm 1 – Lớp `D 12.48.02` – Trường ĐH Tài chính – Ngân hàng Hà Nội (FBU) – GVHD: Vũ Bá Anh.
 
-> **Chuẩn bị trước giờ bảo vệ:** Mở sẵn bản publish `artifacts\publish\DienChiNhanh.Desktop.exe` trên dữ liệu sạch (đã xóa `%LOCALAPPDATA%\DienChiNhanh\dien-chi-nhanh.db` trước khi chạy lần đầu để `KH001` chưa có hóa đơn).
+---
 
-| Thời lượng | Bước thao tác trên màn hình | Điểm cần chỉ rõ cho hội đồng (Bằng chứng dữ liệu) |
+## 1. Kịch bản Demo trực tiếp (5–7 phút)
+
+> **Chuẩn bị trước giờ bảo vệ:** Kết nối SQL Server với dữ liệu khởi tạo theo chuẩn `N1.docx` (đã seed `1279/QĐ-BCT`, `2892/QĐ-BCT` hiệu lực `01/11/2026` VAT `8%`, 6 tài khoản mẫu `E1`–`E6` và 5 hồ sơ ví dụ `PE01001289`, `PE01001290`, `PE01001295`...). Kiểm tra chạy sẵn `DienChiNhanh.Desktop.exe` và `DienChiNhanh.Api.exe` (Cổng `/portal`).
+
+| Thời lượng | Bước thao tác trực tiếp | Bằng chứng & thông điệp cần nhấn mạnh cho Hội đồng |
 |---|---|---|
-| **0:00 – 0:45** | Mở màn hình **1. Khách hàng & công tơ** và **3. Biểu giá**. | Chỉ ra dữ liệu seed `KH001` (chỉ số ban đầu `1.250`, công tơ `CT-2026-0001`) và biểu giá hiệu lực `01/01/2026` gắn nhãn `"Giá minh họa dùng cho đồ án"`, VAT `10%`, 3 bậc (`50 / 100 / mở`). |
-| **0:45 – 1:45** | Vào **2. Ghi điện** kỳ `01/2026`, tìm `KH001`. Nhập thử `1200` (< `1250`) rồi nhập `1375` và nhấn `Enter`. | Chỉ rõ **Chỉ số cũ chỉ đọc (`1.250`)** đặt cạnh ô **Chỉ số mới**; hệ thống chặn số giảm tại trường sai; khi nhập `1375`, kWh nhảy tức thời thành `125 kWh` và lưu **Bản nháp**. |
-| **1:45 – 2:45** | Nhấn **Xem trước / Lập hóa đơn** → Kiểm tra 3 dòng bậc (`50×2.000 + 50×2.500 + 25×3.000 = 300.000`, VAT `30.000`, Tổng `330.000`) → Nhấn **Phát hành hóa đơn** → Xác nhận. | Giải thích **cùng 1 hàm thuần `TariffCalculator.Calculate`** dùng cho cả xem trước và phát hành; phát hành chạy trong 1 transaction lưu snapshot + khóa `MeterReading` (`Issued`). Thử quay lại **Biểu giá** thấy phiên bản `01/01/2026` đã hiện **Đã khóa (đã dùng)**. |
-| **2:45 – 3:30** | Đổi tên `KH001` ở màn hình **Khách hàng**, rồi đóng và mở lại ứng dụng. Vào lại **4. Hóa đơn & thu tiền** kỳ `01/2026`. | Chứng minh dữ liệu bền vững trong SQLite và **snapshot hóa đơn giữ nguyên tên cũ `Nguyễn Văn An`**, không bị biến đổi khi sửa hồ sơ hộ hay thêm biểu giá mới. |
-| **3:30 – 4:15** | Vào **5. Báo cáo** kỳ `01/2026` (thấy Còn nợ `330.000 đ`). Quay lại **Hóa đơn**, nhấn **Thu tiền đủ**. Quay lại **5. Báo cáo** nhấn tải lại. | Chứng minh đối chiếu trước thu (`Phải thu 330.000 / Đã thu 0 / Còn nợ 330.000`) và sau thu (`Đã thu 330.000 / Còn nợ 0`). |
-| **4:15 – 5:00** | Nhấn **Xem & In A4** → Trình bày phiếu có dòng `"PHIẾU TIỀN ĐIỆN MÔ PHỎNG"` và hộp thoại `PrintDialog` (chọn `Microsoft Print to PDF` nếu cần xuất PDF). | Chốt phạm vi MVP, nêu kết quả `31/31` test tự động (bảng 9 mốc chuẩn + SQLite transaction/snapshot). |
+| **0:00 – 1:00** | Đăng nhập bằng vai trò **Admin (`E6`)** / **Giám đốc (`E5`)**, mở **Biểu giá động** và **Khách hàng & HĐMBĐ**. | Trình bày cơ sở pháp lý `2892/QĐ-BCT` (5 bậc sinh hoạt + bảng giá 3 khung giờ ngoài SH, VAT `8%`), bản cũ `1279/QĐ-BCT` (6 bậc) để tách kỳ, và hợp đồng đa mục đích (thử nhập `60% + 30% = 90%` bị chặn vì `≠ 100%`). |
+| **1:00 – 2:15** | Chuyển sang **NV Ghi chỉ số (`E2`)** tại **Ghi chỉ số**: chọn kỳ `11/2026`, đồng bộ đo xa AMR hoặc nhập/OCR ảnh công tơ cho `PE01001289` (`12.450 → 12.800` = `350 kWh`), đồng thời nhập 1 hộ tăng đột biến `>= +30%`. | Chỉ ra hệ thống tự gắn cờ `CANH_BAO_BAT_THUONG` cho ca `>= ±30%` và **chặn tính tiền**; đăng nhập **NV Kinh doanh (`E3`)** mở **Phiếu phúc tra** đối chiếu ảnh chụp và phê duyệt khóa sổ (`TrangThaiDuyet = 2`). |
+| **2:15 – 3:45** | Vào **Tính tiền & Phát hành HĐĐT**: chạy **Tính tiền nháp** và kiểm tra chi tiết `PE01001289` (`100×1.901 + 100×2.289 + 150×2.894 = 853.100`, VAT 8% = `68.248`, Tổng **`921.348 đ`**). Điểm qua nhanh ca `PE01001290` (2 hộ = `1.155.082 đ`) & `PE01001295` (KD 3 giá = `6.443.496 đ`). Nhấn **Ký số & Phát hành HĐĐT**. | Nhấn mạnh dùng chung 1 hàm thuần `decimal` 128-bit (`AwayFromZero`), sinh XML chuẩn NĐ `123/2020/NĐ-CP`, cấp `MaCQT` 32 ký tự (hoặc chuyển `CHO_CAP_MA` khi giả lập mất cổng Thuế). Mở **Xem & In A4** trình bày mẫu HĐĐT chuẩn NĐ 123 + Chữ ký số + VietQR. |
+| **3:45 – 5:00** | Mở **Cổng khách hàng `/portal`** trên trình duyệt: tra cứu `PE01001289`, xem biểu đồ tiêu thụ & bảng kê 5 bậc, nhấn **Thanh toán VietQR** và kích hoạt mô phỏng Webhook ngân hàng (`HMAC-SHA256`). | Chứng minh hóa đơn trên Desktop chuyển tức thì sang **ĐÃ THU** (qua SignalR), thử gửi lại Webhook cùng `MaThamChieuNH` bị trả `409 Conflict` (Idempotency chống gạch nợ trùng). Minh họa thêm ca **hủy lệnh cắt điện** khi KH vừa nộp VietQR. |
+| **5:00 – 6:30** | Mở **00. Tổng quan (Dashboard 12 tháng)**, **Báo cáo Doanh thu – VAT – Tuổi nợ** (xuất Excel/PDF), **Nhật ký Audit Log** và hỏi nhanh **Trợ lý AI Insights** về công nợ/sản lượng kỳ `11/2026`. | Tổng kết: đáp ứng trọn vẹn `18 FR`, `8 NFR`, `20/20 Test Cases` và các tính năng tăng cường (`AI Insights`, `OCR`, `SignalR`, `Auto-update`). |
+
+*(Phiên bản rút gọn 5 phút: giữ nguyên mạch `Biểu giá 5 bậc & đa mục đích → Cảnh báo ±30% & Phúc tra → Phát hành HĐĐT PE01001289 (921.348 đ) & In A4 → Thanh toán VietQR trên /portal & Webhook 409 → Dashboard & Báo cáo`.)*
 
 ---
 
-## 2. Dàn ý 8 Slide thuyết trình
+## 2. Dàn ý 10 Slide Thuyết trình Bảo vệ
 
-1. **Slide 1 – Tên đề tài & Phạm vi bài toán:** Tên đề tài, mục tiêu MVP tại chi nhánh điện (1 máy, 1 nhân viên vận hành), ranh giới trong/ngoài phạm vi và tuyên bố dữ liệu mô phỏng.
-2. **Slide 2 – Quy trình nghiệp vụ & Use Case:** Luồng khép kín `Hộ/Công tơ → Biểu giá → Ghi điện → Phát hành → Thu tiền → Báo cáo` cùng 3 vai trò nghiệp vụ.
-3. **Slide 3 – Thiết kế Dữ liệu (ERD 9 thực thể):** Nhấn mạnh các khóa duy nhất (`Code`, `SerialNumber`, `(MeterId, BillingPeriodId)`, `EffectiveFrom`, `Payment.InvoiceId`) và bảng `Invoice`/`InvoiceLine` lưu snapshot.
-4. **Slide 4 – Kiến trúc 3 tầng (.NET 10 WPF):** `Core` (thuần C#) ← `Data` (EF Core SQLite, transaction) ← `Desktop` (WPF MVVM). Lý do tách `TariffCalculator` làm nguồn tính duy nhất.
-5. **Slide 5 – Thuật toán tính bậc thang & Ca tay KH001:** Bảng 3 bậc giả lập, công thức VAT `AwayFromZero` trên tổng trước thuế, diễn giải 125 kWh = 330.000 đ.
-6. **Slide 6 – Cơ chế bảo toàn lịch sử (Lock & Snapshot):** Khóa sửa chỉ số sau phát hành, khóa sửa biểu giá đã dùng, không dùng chỉ số nháp cho kỳ sau, đổi tên hộ không ảnh hưởng phiếu cũ.
-7. **Slide 7 – Kiểm thử & Đóng gói:** Kết quả xUnit (`31/31` ca gồm 9 mốc biên 49/50/51, 99/100/101 và test tích hợp SQLite thật), bản publish `win-x64` self-contained.
-8. **Slide 8 – Demo trực tiếp & Hướng phát triển:** Tóm tắt kịch bản demo 5 phút và hướng mở rộng (đa công tơ, thu từng phần, điện 3 giá theo giờ, phân quyền).
+1. **Slide 1 – Giới thiệu đề tài & Nhóm 1:** Tên đề tài, tên hệ thống **Electricity bill ProMax**, danh sách 6 thành viên Lớp `D 12.48.02` & GVHD Vũ Bá Anh.
+2. **Slide 2 – Bối cảnh thực tế & Cơ sở pháp lý:** Mô hình chi nhánh 42.680 KH, Luật Điện lực 2024, QĐ `2892/QĐ-BCT` (5 bậc), QĐ `963/QĐ-BCT` (3 khung giờ), VAT `8%`, HĐĐT NĐ `123/2020/NĐ-CP`.
+3. **Slide 3 – Phát biểu bài toán I–P–O & 5 Tình huống đặc biệt:** Quay vòng $10^k$, thay công tơ giữa kỳ, hộ dùng chung $N_{\text{hộ}}$, Pro-rata & tách kỳ đổi giá, đa mục đích `100%`.
+4. **Slide 4 – Quy trình nghiệp vụ 13 bước & Phân quyền RBAC:** Swimlane `B1`–`B13`, 6 vai trò người dùng (`E1`–`E6`) & 4 cổng ngoài mô phỏng Sandbox (`E7`–`E10`).
+5. **Slide 5 – Phân tích hệ thống (BFD, DFD, Use Case):** 7 phân hệ `P1`–`P7`, 16 Use Cases (`UC01`–`UC16`), `18 FR` & `8 NFR`.
+6. **Slide 6 – Thiết kế CSDL 18 bảng chuẩn 3NF & Tối ưu SQL Server:** ERD 18 bảng, `UX_HoaDon_Goc`, `UX_ThanhToan_Ref`, `sp_PhatHienBatThuongChiSo` (`±30%`).
+7. **Slide 7 – Kiến trúc phần mềm & Bảo mật:** `.NET 10` (`Core`, `Data`, `Api /api/v1`, `WebUI`, `Desktop WPF+WebView2`), SignalR, Lockout `423`, Webhook `HMAC-SHA256`, `RowVersion` `409`.
+8. **Slide 8 – Thuật toán tính tiền & 5 Ví dụ kiểm chứng:** Trình bày `TariffCalculator` (`decimal`), đối chiếu trực tiếp số liệu `921.348`, `1.155.082`, `6.443.496`, `1.264.248`, `1.355.141`.
+9. **Slide 9 – Demo trực tiếp & Tính năng mở rộng:** Luồng khép kín Desktop + `/portal` VietQR + In HĐĐT A4 + Trợ lý AI Insights & OCR công tơ.
+10. **Slide 10 – Kiểm thử 20 Test Cases, Kết quả & Hướng phát triển:** Kết quả kiểm thử xUnit trên SQL Server, hạn chế mô phỏng và định hướng công tơ 2 chiều / giá 2 thành phần / VNeID.
 
 ---
 
-## 3. Phân công công việc cho nhóm 4–6 sinh viên (có thể gộp vai trò)
+## 3. Phân công chính thức 06 Thành viên Nhóm 1 (Khớp Bảng 0.1 báo cáo `N1.docx`)
 
-| Thành viên | Phụ trách chính (Khi 6 người) | Gộp khi nhóm 4–5 người | Phần trình bày khi bảo vệ |
-|---|---|---|---|
-| **SV 1** | Phân tích nghiệp vụ, Use Case, bảng kiểm thử chuẩn (`docs/phan-tich.md`) | Kiêm luôn Slide & Kịch bản demo | Slide 1–2, dẫn dắt bài toán chi nhánh |
-| **SV 2** | Thiết kế ERD, Kiến trúc & Lõi tính tiền `Core` + Unit Test (`TariffCalculatorTests`) | Giữ nguyên | Slide 3–5, giải thích công thức bậc thang & làm tròn |
-| **SV 3** | Tầng `Data`: `AppDbContext`, Migrations, Seed, `ReadingService`, `InvoiceService` | Kiêm luôn `CustomerMeterService`, `TariffService` (nếu 4 người) | Slide 6, giải thích transaction & snapshot |
-| **SV 4** | Tầng `Data` mở rộng (`PaymentService`, `ReportService`) & Test tích hợp SQLite | Gộp vào SV 3 hoặc SV 5 | Trình bày kết quả kiểm thử SQLite & ca biên |
-| **SV 5** | Giao diện WPF MVVM (`ReadingView`, `InvoiceView`, `CustomerMeterView`) | Kiêm toàn bộ 5 màn hình WPF nếu 4 người | Thao tác Demo trực tiếp trên phần mềm |
-| **SV 6** | Giao diện `TariffView`, `ReportView`, In A4 (`FlowDocument`), Nghiệm thu & Publish | Gộp vào SV 5 và SV 1 | Demo báo cáo, bản in A4 & kết luận Slide 7–8 |
+| STT | Họ và tên & MSSV | Vai trò & Nhiệm vụ theo báo cáo | Tỷ lệ | Phụ trách khi bảo vệ |
+|---:|---|---|---:|---|
+| 1 | **Phan Văn Mỹ** (`2354800041`) | Nhóm trưởng (PM) – Nghiệp vụ, Chương 1 & 2, Frontend Cổng KH `/portal`, biên tập tổng thể | `20%` | Giới thiệu đề tài, Slide 1–4, điều phối demo `/portal` |
+| 2 | **Trần Minh Sáng** (`2354800006`) | Phân tích nghiệp vụ (BA) – Tác nhân, RBAC, BFD, Use Case tổng quát/chi tiết, 08 đặc tả UC & FR/NFR | `19%` | Trình bày phân tích hệ thống & quy trình phúc tra/cắt điện (Slide 5) |
+| 3 | **Nguyễn Văn An** (`2354800064`) | Kiến trúc sư & Backend C# – Công nghệ, Sequence/Class Diagram, thuật toán 5 bậc/3 giá, Webhook VietQR | `18%` | Trình bày kiến trúc `.NET 10`, thuật toán & bảo mật API (Slide 7–8) |
+| 4 | **Nguyễn Cao Đức Phát** (`2354800096`) | Kỹ sư dữ liệu (DBA) – DFD 0–1–2, ERD 18 bảng 3NF, Từ điển dữ liệu, SQL DDL, Stored Procedure `±30%` & Index | `15%` | Trình bày thiết kế CSDL 18 bảng 3NF & tối ưu SQL Server (Slide 6) |
+| 5 | **Đinh Hải Kỳ** (`2354800109`) | UI/UX & Frontend Web – Activity Diagram, giao diện quản trị, màn hình tính tiền, mẫu HĐĐT & React TS | `14%` | Thao tác Demo trực tiếp trên Desktop/WebUI & mẫu in HĐĐT A4 (Slide 9) |
+| 6 | **Nguyễn Khắc Thành** (`2354800024`) | QA/QC – Chiến lược kiểm thử, 20 Test Cases, kiểm chứng 05 ví dụ tính tiền, rà soát thuật ngữ & Phụ lục | `14%` | Trình bày kết quả kiểm thử xUnit (`TC01`–`TC20`) & kết luận (Slide 10) |

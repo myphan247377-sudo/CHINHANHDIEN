@@ -14,9 +14,9 @@ public class Stage2FeatureTests
         await using var scope = await SqlServerTestScope.CreateInitializedAsync();
         var authService = new AuthService(scope.ContextFactory);
 
-        // 4 tài khoản mẫu đã được seed
+        // 6 tài khoản mẫu đã được seed (E1 - E6)
         var users = await authService.GetAllUsersAsync();
-        Assert.Equal(4, users.Count);
+        Assert.Equal(6, users.Count);
 
         // Đăng nhập đúng & sai
         var admin = await authService.AuthenticateAsync("admin", "admin123");
@@ -99,34 +99,34 @@ public class Stage2FeatureTests
         var readingService = new ReadingService(scope.ContextFactory);
         var invoiceService = new InvoiceService(scope.ContextFactory);
 
-        var kh001 = Assert.Single(await customerService.SearchAsync("KH001"));
+        var kh = Assert.Single(await customerService.SearchAsync("PE01001289"));
 
-        // Đổi công tơ cho KH001 ngay trong kỳ 01/2026: cũ 1250 -> chốt 1300 (+50 kWh), mới đầu 10
+        // Đổi công tơ cho PE01001289 ngay trong kỳ 11/2026: cũ 12450 -> chốt 12600 (+150 kWh), mới đầu 10
         var replacement = await customerService.ReplaceMeterAsync(new ReplaceMeterRequest(
-            OldMeterId: kh001.MeterId,
+            OldMeterId: kh.MeterId,
             PeriodYear: 2026,
-            PeriodMonth: 1,
-            OldMeterFinalIndex: 1300,
+            PeriodMonth: 11,
+            OldMeterFinalIndex: 12600,
             NewMeterSerialNumber: "CT-2026-NEW1",
             NewMeterInitialIndex: 10,
             Reason: "Hỏng màn hình LCD"));
 
-        Assert.Equal(50, replacement.OldMeterKwh);
+        Assert.Equal(150, replacement.OldMeterKwh);
 
-        // Ghi công tơ mới: 10 -> 85 (+75 kWh) + 50 kWh cũ = 125 kWh -> tổng tiền 330.000 đ
-        var draftNew = await readingService.SaveDraftReadingAsync(replacement.NewMeterId, 2026, 1, 85);
-        Assert.Equal(50, draftNew.CarryoverKwh);
-        Assert.Equal(125, draftNew.ConsumptionKwh);
+        // Ghi công tơ mới: 10 -> 210 (+200 kWh) + 150 kWh cũ = 350 kWh -> tổng tiền 921.348 đ
+        var draftNew = await readingService.SaveDraftReadingAsync(replacement.NewMeterId, 2026, 11, 210);
+        Assert.Equal(150, draftNew.CarryoverKwh);
+        Assert.Equal(350, draftNew.ConsumptionKwh);
 
         var issued = await invoiceService.IssueAsync(draftNew.Id);
-        Assert.Equal(50, issued.CarryoverKwh);
-        Assert.Equal(125, issued.ConsumptionKwh);
-        Assert.Equal(330000, issued.TotalVnd);
+        Assert.Equal(150, issued.CarryoverKwh);
+        Assert.Equal(350, issued.ConsumptionKwh);
+        Assert.Equal(921_348, issued.TotalVnd);
 
         // Công tơ cũ đã ngừng hoạt động
-        var allMeters = await customerService.SearchAsync("KH001");
+        var allMeters = await customerService.SearchAsync("PE01001289");
         Assert.Equal(2, allMeters.Count);
-        Assert.False(allMeters.Single(m => m.MeterId == kh001.MeterId).MeterIsActive);
+        Assert.False(allMeters.Single(m => m.MeterId == kh.MeterId).MeterIsActive);
         Assert.True(allMeters.Single(m => m.MeterId == replacement.NewMeterId).MeterIsActive);
     }
 
@@ -138,21 +138,21 @@ public class Stage2FeatureTests
 
         var rows = new List<ReadingImportRowInput>
         {
-            new(2, "KH001", 1375),         // hợp lệ: 1250 -> 1375
-            new(3, "CT-2026-0002", 550),   // hợp lệ qua số sê-ri: 500 -> 550
-            new(4, "KH003", 700),          // lỗi: nhỏ hơn chỉ số cũ 800
-            new(5, "KH999", 100)           // lỗi: không tồn tại
+            new(2, "PE01001289", 12800),     // hợp lệ: 12450 -> 12800 (350 kWh)
+            new(3, "CT-2026-1290", 5050),    // hợp lệ qua số sê-ri: 5000 -> 5050 (50 kWh)
+            new(4, "PE01001296", 90000),     // lỗi: nhỏ hơn chỉ số cũ 99850
+            new(5, "PE999999", 100)          // lỗi: không tồn tại
         };
 
-        var result = await readingService.ImportDraftReadingsAsync(2026, 1, rows);
+        var result = await readingService.ImportDraftReadingsAsync(2026, 11, rows);
         Assert.Equal(2, result.ImportedCount);
         Assert.Equal(2, result.SkippedCount);
         Assert.Equal(2, result.Errors.Count);
 
-        var entries = await readingService.GetEntriesForPeriodAsync(2026, 1);
-        Assert.Equal(125, entries.Single(e => e.CustomerCode == "KH001").ConsumptionKwh);
-        Assert.Equal(50, entries.Single(e => e.CustomerCode == "KH002").ConsumptionKwh);
-        Assert.Null(entries.Single(e => e.CustomerCode == "KH003").NewIndex);
+        var entries = await readingService.GetEntriesForPeriodAsync(2026, 11);
+        Assert.Equal(350, entries.Single(e => e.CustomerCode == "PE01001289").ConsumptionKwh);
+        Assert.Equal(50, entries.Single(e => e.CustomerCode == "PE01001290").ConsumptionKwh);
+        Assert.Null(entries.Single(e => e.CustomerCode == "PE01001296").NewIndex);
     }
 
     [Fact]
@@ -164,8 +164,8 @@ public class Stage2FeatureTests
         var paymentService = new PaymentService(scope.ContextFactory);
         var auditService = new AuditService(scope.ContextFactory);
 
-        var kh001 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 1, "KH001"));
-        var draft = await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, 1375);
+        var kh = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 11, "PE01001289"));
+        var draft = await readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 11, 12800);
         var issued = await invoiceService.IssueAsync(draft.Id);
 
         var payment = await paymentService.RecordFullPaymentAsync(
@@ -186,7 +186,7 @@ public class Stage2FeatureTests
             "Payment.Collect",
             "Payment",
             issued.InvoiceNumber,
-            "Thu đủ 330.000 đ qua chuyển khoản.");
+            "Thu đủ 921.348 đ qua chuyển khoản.");
 
         var logs = await auditService.QueryAsync(searchText: issued.InvoiceNumber);
         var log = Assert.Single(logs);

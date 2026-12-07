@@ -1,7 +1,9 @@
 namespace DienChiNhanh.Api;
 
 /// <summary>
-/// Trang web tra cứu tiền điện công khai dành cho khách hàng (GET /portal).
+/// Cổng tự phục vụ khách hàng điện lực trực tuyến (GET /portal).
+/// Hỗ trợ tra cứu hóa đơn, biểu đồ sản lượng 12 tháng, tải XML/A4, thanh toán VietQR,
+/// ước tính bậc thang 2892/QĐ-BCT và gửi yêu cầu / khiếu nại trực tuyến.
 /// </summary>
 internal static class PortalHtml
 {
@@ -11,289 +13,672 @@ internal static class PortalHtml
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Tra cứu tiền điện trực tuyến – Điện Chi Nhánh</title>
+  <title>Cổng Khách Hàng – Electricity bill ProMax</title>
   <style>
     :root {
-      --bg: #0b1120;
-      --card: #111827;
-      --border: #1f2937;
-      --text: #f3f4f6;
-      --muted: #9ca3af;
-      --accent: #38bdf8;
-      --accent-dark: #0284c7;
-      --ok-bg: rgba(16, 185, 129, 0.14);
-      --ok-text: #34d399;
-      --warn-bg: rgba(245, 158, 11, 0.14);
-      --warn-text: #fbbf24;
-      --err-bg: rgba(239, 68, 68, 0.14);
-      --err-text: #f87171;
+      --evn-blue: #0B3D91;
+      --evn-blue-dark: #072A66;
+      --evn-amber: #D97706;
+      --evn-emerald: #0F766E;
+      --evn-red: #B91C1C;
+      --bg: #F8FAFC;
+      --card: #FFFFFF;
+      --border: #CBD5E1;
+      --text: #0F172A;
+      --muted: #475569;
+      --ok-bg: #ECFDF5;
+      --ok-text: #0F766E;
+      --warn-bg: #FFFBEB;
+      --warn-text: #B45309;
+      --err-bg: #FEF2F2;
+      --err-text: #B91C1C;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-      background: radial-gradient(circle at top, #172554 0%, var(--bg) 55%);
+      background: var(--bg);
       color: var(--text);
       min-height: 100vh;
-      padding: 32px 16px;
     }
-    .container {
-      max-width: 780px;
+    .topbar {
+      background: linear-gradient(135deg, var(--evn-blue-dark) 0%, var(--evn-blue) 70%, #1D4ED8 100%);
+      color: #fff;
+      padding: 20px 16px;
+      border-bottom: 4px solid var(--evn-amber);
+    }
+    .topbar-inner {
+      max-width: 1040px;
       margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
     }
-    .header {
-      text-align: center;
-      margin-bottom: 24px;
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      width: 44px; height: 44px;
+      border-radius: 12px;
+      background: var(--evn-amber);
+      color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 20px;
     }
-    .badge {
-      display: inline-block;
-      padding: 4px 12px;
-      border-radius: 999px;
-      background: rgba(56, 189, 248, 0.12);
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      color: var(--accent);
-      font-size: 12px;
+    .brand h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+    .brand p { margin: 3px 0 0; font-size: 13px; color: #DBEAFE; }
+    .container { max-width: 1040px; margin: 24px auto; padding: 0 16px 40px; }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .tab-btn {
+      padding: 10px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--muted);
       font-weight: 600;
-      letter-spacing: 0.4px;
-      margin-bottom: 10px;
+      font-size: 14px;
+      cursor: pointer;
     }
-    h1 { margin: 0 0 6px; font-size: 26px; }
-    p.sub { margin: 0; color: var(--muted); font-size: 14px; }
+    .tab-btn.active {
+      background: var(--evn-blue);
+      border-color: var(--evn-blue);
+      color: #fff;
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 16px;
+      border-radius: 14px;
       padding: 20px;
-      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
       margin-bottom: 18px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
     }
-    .form-grid {
-      display: grid;
-      grid-template-columns: 2fr 1fr 1fr auto;
-      gap: 12px;
-      align-items: end;
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 17px;
+      color: var(--evn-blue);
     }
-    @media (max-width: 680px) {
-      .form-grid { grid-template-columns: 1fr; }
-    }
-    label {
-      display: block;
-      font-size: 12px;
-      color: var(--muted);
-      margin-bottom: 6px;
-      font-weight: 600;
-    }
-    input {
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+    .field { display: flex; flex-direction: column; gap: 5px; flex: 1 1 200px; }
+    label { font-size: 13px; font-weight: 600; color: var(--muted); }
+    input, select, textarea {
       width: 100%;
       padding: 10px 12px;
-      border-radius: 10px;
-      border: 1px solid #374151;
-      background: #0f172a;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: #fff;
       color: var(--text);
       font-size: 14px;
       outline: none;
     }
-    input:focus { border-color: var(--accent); }
-    button {
-      padding: 10px 20px;
-      border-radius: 10px;
-      border: 0;
-      background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--evn-blue);
+      box-shadow: 0 0 0 3px rgba(11, 61, 145, 0.12);
+    }
+    .btn {
+      padding: 10px 16px;
+      border-radius: 9px;
+      border: none;
+      background: var(--evn-blue);
       color: #fff;
-      font-weight: 600;
+      font-weight: 700;
       font-size: 14px;
       cursor: pointer;
-      height: 40px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      text-decoration: none;
     }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
-    .alert {
-      padding: 12px 14px;
-      border-radius: 10px;
-      font-size: 14px;
-      margin-top: 14px;
-      display: none;
+    .btn:hover { background: var(--evn-blue-dark); }
+    .btn-amber { background: var(--evn-amber); color: #fff; }
+    .btn-amber:hover { background: #B45309; }
+    .btn-emerald { background: var(--evn-emerald); color: #fff; }
+    .btn-emerald:hover { background: #0D5E57; }
+    .btn-outline {
+      background: #fff;
+      color: var(--evn-blue);
+      border: 1px solid var(--evn-blue);
     }
-    .alert.err { display: block; background: var(--err-bg); color: var(--err-text); border: 1px solid rgba(239,68,68,0.3); }
-    .meta-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px 18px;
-      margin-bottom: 16px;
-      font-size: 14px;
-    }
-    @media (max-width: 600px) {
-      .meta-grid { grid-template-columns: 1fr; }
-    }
-    .meta-item span { color: var(--muted); display: block; font-size: 12px; }
-    .meta-item strong { font-size: 14px; }
-    .status-pill {
+    .btn-outline:hover { background: #EFF6FF; }
+    .badge {
       display: inline-block;
       padding: 4px 10px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 700;
     }
-    .status-ok { background: var(--ok-bg); color: var(--ok-text); }
-    .status-wait { background: var(--warn-bg); color: var(--warn-text); }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13px;
-      margin-top: 8px;
-    }
-    th, td {
-      padding: 9px 8px;
-      border-bottom: 1px solid var(--border);
-      text-align: left;
-    }
-    th { color: var(--muted); font-weight: 600; }
-    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-    .totals {
+    .badge-paid { background: var(--ok-bg); color: var(--ok-text); border: 1px solid #A7F3D0; }
+    .badge-unpaid { background: var(--err-bg); color: var(--err-text); border: 1px solid #FECACA; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+    .kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px dashed #E2E8F0; font-size: 14px; }
+    .kv:last-child { border-bottom: none; }
+    .kv .k { color: var(--muted); }
+    .kv .v { font-weight: 600; text-align: right; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+    th, td { padding: 10px; border-bottom: 1px solid #E2E8F0; text-align: left; }
+    th { background: #F1F5F9; color: var(--evn-blue); font-size: 12px; text-transform: uppercase; }
+    td.num, th.num { text-align: right; }
+    .total-box {
       margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: #EFF6FF;
+      border: 1px solid #BFDBFE;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .total-amount { font-size: 24px; font-weight: 800; color: var(--evn-blue); }
+    .alert {
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      margin-top: 12px;
+      display: none;
+    }
+    .alert.show { display: block; }
+    .alert-err { background: var(--err-bg); color: var(--err-text); border: 1px solid #FECACA; }
+    .alert-ok { background: var(--ok-bg); color: var(--ok-text); border: 1px solid #A7F3D0; }
+    .chart-wrap {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+      gap: 10px;
+      align-items: end;
+      min-height: 170px;
+      padding-top: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .bar-col {
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      align-items: flex-end;
-      font-size: 14px;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
     }
-    .totals .grand {
-      font-size: 20px;
-      font-weight: 800;
-      color: var(--accent);
+    .bar {
+      width: 100%;
+      max-width: 38px;
+      border-radius: 6px 6px 0 0;
+      background: linear-gradient(180deg, #1D4ED8 0%, var(--evn-blue) 100%);
+      min-height: 6px;
+      transition: height 0.25s ease;
     }
+    .bar.paid { background: linear-gradient(180deg, #14B8A6 0%, var(--evn-emerald) 100%); }
+    .qr-box {
+      margin-top: 14px;
+      padding: 16px;
+      border: 1px dashed var(--evn-blue);
+      border-radius: 12px;
+      background: #F8FAFC;
+      display: none;
+      gap: 16px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .qr-box.show { display: flex; }
+    .qr-matrix {
+      width: 128px; height: 128px;
+      background: #fff;
+      border: 1px solid var(--border);
+      padding: 8px;
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 2px;
+    }
+    .qr-cell { background: #E2E8F0; border-radius: 1px; }
+    .qr-cell.on { background: #0F172A; }
+    .hidden { display: none; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="header">
-      <div class="badge">CỔNG TRA CỨU KHÁCH HÀNG • ĐIỆN CHI NHÁNH</div>
-      <h1>Tra cứu hóa đơn tiền điện</h1>
-      <p class="sub">Nhập mã khách hàng để xem chi tiết chỉ số, sản lượng bậc thang và trạng thái thanh toán.</p>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">EVN</div>
+        <div>
+          <h1>Cổng Khách Hàng Điện Lực – Electricity bill ProMax</h1>
+          <p>Tra cứu hóa đơn tiền điện NĐ 123, thanh toán VietQR 24/7, ước tính tiền điện &amp; gửi yêu cầu trực tuyến</p>
+        </div>
+      </div>
+      <div style="font-size:13px; color:#DBEAFE;">CSKH 24/7: <strong>1900 1006</strong></div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('lookup', this)">Tra cứu &amp; Thanh toán VietQR</button>
+      <button class="tab-btn" onclick="switchTab('estimate', this)">Ước tính tiền điện (2892/QĐ-BCT)</button>
+      <button class="tab-btn" onclick="switchTab('request', this)">Yêu cầu cấp điện &amp; Khiếu nại</button>
     </div>
 
-    <div class="card">
-      <form id="lookupForm" class="form-grid">
-        <div>
-          <label for="customerCode">Mã khách hàng</label>
-          <input id="customerCode" type="text" placeholder="Ví dụ: KH001" required />
+    <section id="tab-lookup" class="panel active">
+      <div class="card">
+        <h2>Tra cứu hóa đơn &amp; lịch sử sử dụng điện</h2>
+        <div class="row">
+          <div class="field">
+            <label for="customerCodeInput">Mã khách hàng (mẫu: PE01001289, PE01001290, PE01001294)</label>
+            <input id="customerCodeInput" type="text" placeholder="Ví dụ: PE01001289" value="PE01001289" />
+          </div>
+          <button class="btn" onclick="loadCustomerOverview()">Tra cứu ngay</button>
         </div>
-        <div>
-          <label for="periodMonth">Tháng (tùy chọn)</label>
-          <input id="periodMonth" type="number" min="1" max="12" placeholder="Mới nhất" />
-        </div>
-        <div>
-          <label for="periodYear">Năm (tùy chọn)</label>
-          <input id="periodYear" type="number" min="2000" max="2100" placeholder="Mới nhất" />
-        </div>
-        <button id="submitBtn" type="submit">Tra cứu</button>
-      </form>
-      <div id="errorBox" class="alert err"></div>
-    </div>
-
-    <div id="resultCard" class="card" style="display:none;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:16px; flex-wrap:wrap;">
-        <div>
-          <div style="font-size:12px; color:var(--muted);">HÓA ĐƠN GIÁ TRỊ GIA TĂNG</div>
-          <div id="invNumber" style="font-size:18px; font-weight:700;"></div>
-        </div>
-        <div id="statusBadge"></div>
+        <div id="lookupAlert" class="alert alert-err"></div>
       </div>
 
-      <div class="meta-grid">
-        <div class="meta-item"><span>Khách hàng</span><strong id="custInfo"></strong></div>
-        <div class="meta-item"><span>Kỳ thanh toán &amp; Công tơ</span><strong id="periodMeter"></strong></div>
-        <div class="meta-item"><span>Địa chỉ</span><strong id="custAddr"></strong></div>
-        <div class="meta-item"><span>Chỉ số tiêu thụ</span><strong id="indexInfo"></strong></div>
+      <div id="overviewResult" class="hidden">
+        <div class="grid-2">
+          <div class="card">
+            <h2>Thông tin khách hàng</h2>
+            <div id="customerInfoKv"></div>
+          </div>
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+              <h2 style="margin:0;">Hóa đơn mới nhất</h2>
+              <span id="invoiceStatusBadge" class="badge"></span>
+            </div>
+            <div id="invoiceInfoKv"></div>
+            <div id="invoiceActions" style="margin-top:14px; display:flex; flex-wrap:wrap; gap:8px;"></div>
+          </div>
+        </div>
+
+        <div id="qrSection" class="card hidden">
+          <h2>Thanh toán trực tuyến bằng mã VietQR động</h2>
+          <div id="qrBox" class="qr-box">
+            <div id="qrMatrix" class="qr-matrix"></div>
+            <div style="flex:1; min-width:220px;">
+              <div id="qrDetails" style="font-size:13px; line-height:1.6;"></div>
+              <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap;">
+                <button class="btn btn-emerald" onclick="simulateVietQrPay()">Xác nhận thanh toán VietQR (Webhook Sandbox)</button>
+              </div>
+            </div>
+          </div>
+          <div id="payAlert" class="alert alert-ok"></div>
+        </div>
+
+        <div class="card">
+          <h2>Chi tiết bậc thang tính tiền điện</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Bậc / Nhóm</th>
+                <th class="num">Sản lượng (kWh)</th>
+                <th class="num">Đơn giá (đ)</th>
+                <th class="num">Thành tiền (đ)</th>
+              </tr>
+            </thead>
+            <tbody id="tierTableBody"></tbody>
+          </table>
+          <div id="invoiceTotalBox" class="total-box"></div>
+        </div>
+
+        <div class="card">
+          <h2>Biểu đồ sản lượng điện tiêu thụ các kỳ gần nhất (kWh)</h2>
+          <div id="historyChart" class="chart-wrap"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-estimate" class="panel">
+      <div class="card">
+        <h2>Công cụ ước tính tiền điện sinh hoạt (Biểu giá 5 bậc 2892/QĐ-BCT + VAT 8%)</h2>
+        <div class="row">
+          <div class="field">
+            <label for="estKwh">Sản lượng dự kiến (kWh)</label>
+            <input id="estKwh" type="number" min="0" value="350" />
+          </div>
+          <div class="field">
+            <label for="estHouseholds">Số hộ dùng chung công tơ</label>
+            <input id="estHouseholds" type="number" min="1" max="50" value="1" />
+          </div>
+          <button class="btn" onclick="estimateBill()">Tính tiền dự kiến</button>
+        </div>
+        <div id="estAlert" class="alert alert-err"></div>
+        <div id="estResult" class="hidden">
+          <table>
+            <thead>
+              <tr>
+                <th>Bậc thang</th>
+                <th class="num">kWh</th>
+                <th class="num">Đơn giá (đ)</th>
+                <th class="num">Thành tiền (đ)</th>
+              </tr>
+            </thead>
+            <tbody id="estBody"></tbody>
+          </table>
+          <div id="estTotalBox" class="total-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-request" class="panel">
+      <div class="card">
+        <h2>Gửi yêu cầu cấp điện mới / kiểm tra công tơ / khiếu nại hóa đơn</h2>
+        <div class="grid-2">
+          <div class="field">
+            <label for="reqCustomerCode">Mã khách hàng (nếu đã có)</label>
+            <input id="reqCustomerCode" type="text" placeholder="PE01001289 (có thể để trống nếu cấp mới)" />
+          </div>
+          <div class="field">
+            <label for="reqType">Loại yêu cầu</label>
+            <select id="reqType">
+              <option value="NewConnection">Đăng ký cấp điện mới</option>
+              <option value="BillingComplaint">Khiếu nại chỉ số / kiểm tra công tơ / hóa đơn</option>
+              <option value="ContractChange">Thay đổi định mức / mục đích / di dời công tơ</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="reqName">Họ và tên người gửi</label>
+            <input id="reqName" type="text" placeholder="Nguyễn Văn A" />
+          </div>
+          <div class="field">
+            <label for="reqPhone">Số điện thoại liên hệ</label>
+            <input id="reqPhone" type="text" placeholder="090xxxxxxx" />
+          </div>
+        </div>
+        <div class="field" style="margin-top:10px;">
+          <label for="reqAddress">Địa chỉ sử dụng điện</label>
+          <input id="reqAddress" type="text" placeholder="Số nhà, đường, phường/xã..." />
+        </div>
+        <div class="field" style="margin-top:10px;">
+          <label for="reqDesc">Nội dung chi tiết</label>
+          <textarea id="reqDesc" rows="3" placeholder="Mô tả nhu cầu cấp điện hoặc nội dung khiếu nại..."></textarea>
+        </div>
+        <div style="margin-top:14px;">
+          <button class="btn btn-amber" onclick="submitPortalRequest()">Gửi yêu cầu trực tuyến</button>
+        </div>
+        <div id="reqAlert" class="alert"></div>
       </div>
 
-      <table>
-        <thead>
-          <tr>
-            <th>Bậc</th>
-            <th>Định mức</th>
-            <th class="num">Sản lượng (kWh)</th>
-            <th class="num">Đơn giá (đ)</th>
-            <th class="num">Thành tiền (đ)</th>
-          </tr>
-        </thead>
-        <tbody id="tierRows"></tbody>
-      </table>
-
-      <div class="totals">
-        <div>Tiền điện trước thuế: <strong id="subtotalVnd"></strong></div>
-        <div>Thuế GTGT: <strong id="vatVnd"></strong></div>
-        <div class="grand">Tổng thanh toán: <span id="totalVnd"></span></div>
+      <div id="reqHistoryCard" class="card hidden">
+        <h2>Yêu cầu gần đây của khách hàng</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Mã yêu cầu</th>
+              <th>Loại</th>
+              <th>Nội dung</th>
+              <th>Trạng thái</th>
+              <th>Phản hồi điện lực</th>
+            </tr>
+          </thead>
+          <tbody id="reqHistoryBody"></tbody>
+        </table>
       </div>
-    </div>
-  </div>
+    </section>
+  </main>
 
   <script>
-    const fmt = (n) => Number(n || 0).toLocaleString('vi-VN') + ' đ';
-    const form = document.getElementById('lookupForm');
-    const errorBox = document.getElementById('errorBox');
-    const resultCard = document.getElementById('resultCard');
-    const submitBtn = document.getElementById('submitBtn');
+    const fmt = (n) => new Intl.NumberFormat('vi-VN').format(Number(n || 0)) + ' đ';
+    const fmtKwh = (n) => new Intl.NumberFormat('vi-VN').format(Number(n || 0)) + ' kWh';
+    let currentInvoiceId = null;
 
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      errorBox.style.display = 'none';
-      resultCard.style.display = 'none';
+    function switchTab(name, btn) {
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+      if (btn) btn.classList.add('active');
+    }
 
-      const code = document.getElementById('customerCode').value.trim();
-      const month = document.getElementById('periodMonth').value.trim();
-      const year = document.getElementById('periodYear').value.trim();
+    function showAlert(id, msg, isOk) {
+      const el = document.getElementById(id);
+      el.className = 'alert show ' + (isOk ? 'alert-ok' : 'alert-err');
+      el.textContent = msg;
+    }
 
-      const params = new URLSearchParams({ customerCode: code });
-      if (month) params.set('periodMonth', month);
-      if (year) params.set('periodYear', year);
+    function hideAlert(id) {
+      const el = document.getElementById(id);
+      el.className = 'alert';
+      el.textContent = '';
+    }
 
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Đang tra cứu...';
+    async function loadCustomerOverview() {
+      hideAlert('lookupAlert');
+      hideAlert('payAlert');
+      const code = document.getElementById('customerCodeInput').value.trim();
+      if (!code) {
+        showAlert('lookupAlert', 'Vui lòng nhập mã khách hàng.', false);
+        return;
+      }
 
       try {
-        const res = await fetch('/api/public/lookup?' + params.toString());
+        const res = await fetch('/api/v1/portal/overview?customerCode=' + encodeURIComponent(code));
         const data = await res.json();
         if (!res.ok) {
-          throw new Error(data.error || 'Không tìm thấy hóa đơn.');
+          document.getElementById('overviewResult').classList.add('hidden');
+          showAlert('lookupAlert', data.error || 'Không tìm thấy khách hàng.', false);
+          return;
         }
 
-        document.getElementById('invNumber').textContent = data.invoiceNumber;
-        document.getElementById('custInfo').textContent = data.customerCode + ' – ' + data.customerName;
-        document.getElementById('periodMeter').textContent =
-          'Tháng ' + String(data.periodMonth).padStart(2, '0') + '/' + data.periodYear + ' • Công tơ ' + data.meterSerialNumber;
-        document.getElementById('custAddr').textContent = data.customerAddress;
-        document.getElementById('indexInfo').textContent =
-          data.oldIndex + ' → ' + data.newIndex + ' (' + data.consumptionKwh + ' kWh)';
+        document.getElementById('overviewResult').classList.remove('hidden');
+        document.getElementById('reqCustomerCode').value = data.customerCode;
 
-        const badge = document.getElementById('statusBadge');
-        badge.className = 'status-pill ' + (data.isPaid ? 'status-ok' : 'status-wait');
-        badge.textContent = data.isPaid ? 'ĐÃ THANH TOÁN' : 'CHỜ THANH TOÁN';
+        document.getElementById('customerInfoKv').innerHTML = `
+          <div class="kv"><span class="k">Mã khách hàng</span><span class="v">${data.customerCode}</span></div>
+          <div class="kv"><span class="k">Họ tên / Đơn vị</span><span class="v">${data.customerName}</span></div>
+          <div class="kv"><span class="k">Địa chỉ</span><span class="v">${data.address || '-'}</span></div>
+          <div class="kv"><span class="k">Điện thoại</span><span class="v">${data.phone || '-'}</span></div>
+          <div class="kv"><span class="k">Định mức hộ dùng chung</span><span class="v">${data.householdCount} hộ</span></div>
+        `;
 
-        const tbody = document.getElementById('tierRows');
-        tbody.innerHTML = '';
-        for (const line of data.lines || []) {
-          const tr = document.createElement('tr');
-          tr.innerHTML =
-            '<td>Bậc ' + line.tierOrder + '</td>' +
-            '<td>' + line.rangeLabel + '</td>' +
-            '<td class="num">' + Number(line.kwh).toLocaleString('vi-VN') + '</td>' +
-            '<td class="num">' + Number(line.unitPriceVnd).toLocaleString('vi-VN') + '</td>' +
-            '<td class="num">' + Number(line.amountVnd).toLocaleString('vi-VN') + '</td>';
-          tbody.appendChild(tr);
+        const inv = data.latestInvoice;
+        const qrSection = document.getElementById('qrSection');
+        const qrBox = document.getElementById('qrBox');
+        qrBox.classList.remove('show');
+
+        if (!inv) {
+          currentInvoiceId = null;
+          document.getElementById('invoiceStatusBadge').className = 'badge badge-unpaid';
+          document.getElementById('invoiceStatusBadge').textContent = 'Chưa có hóa đơn';
+          document.getElementById('invoiceInfoKv').innerHTML = '<div style="color:var(--muted); font-size:14px;">Khách hàng chưa phát sinh hóa đơn trong hệ thống.</div>';
+          document.getElementById('invoiceActions').innerHTML = '';
+          document.getElementById('tierTableBody').innerHTML = '';
+          document.getElementById('invoiceTotalBox').innerHTML = '';
+          qrSection.classList.add('hidden');
+        } else {
+          currentInvoiceId = inv.invoiceId;
+          const badge = document.getElementById('invoiceStatusBadge');
+          badge.className = 'badge ' + (inv.isPaid ? 'badge-paid' : 'badge-unpaid');
+          badge.textContent = inv.isPaid ? 'Đã thanh toán' : 'Chưa thanh toán';
+
+          document.getElementById('invoiceInfoKv').innerHTML = `
+            <div class="kv"><span class="k">Số hóa đơn</span><span class="v">${inv.invoiceNumber}</span></div>
+            <div class="kv"><span class="k">Kỳ hóa đơn</span><span class="v">${String(inv.periodMonth).padStart(2, '0')}/${inv.periodYear}</span></div>
+            <div class="kv"><span class="k">Công tơ / Chỉ số</span><span class="v">${inv.meterSerialSnapshot} (${inv.oldIndex} → ${inv.newIndex})</span></div>
+            <div class="kv"><span class="k">Sản lượng</span><span class="v">${fmtKwh(inv.consumptionKwh)}</span></div>
+            <div class="kv"><span class="k">Biểu giá áp dụng</span><span class="v">${inv.tariffSourceSnapshot}</span></div>
+          `;
+
+          let actionsHtml = `
+            <a class="btn btn-outline" href="/api/v1/invoices/${inv.invoiceId}/pdf" target="_blank">Xem bản thể hiện A4</a>
+            <a class="btn btn-outline" href="/api/v1/invoices/${inv.invoiceId}/xml" target="_blank">Tải XML NĐ 123</a>
+          `;
+          if (!inv.isPaid) {
+            actionsHtml += `<button class="btn btn-amber" onclick="openDynamicQr(${inv.invoiceId})">Thanh toán VietQR</button>`;
+            qrSection.classList.remove('hidden');
+          } else {
+            qrSection.classList.add('hidden');
+          }
+          document.getElementById('invoiceActions').innerHTML = actionsHtml;
+
+          document.getElementById('tierTableBody').innerHTML = (inv.lines || []).map(l => `
+            <tr>
+              <td>Bậc ${l.tierOrder}: ${l.tierDescription}</td>
+              <td class="num">${l.kwh}</td>
+              <td class="num">${new Intl.NumberFormat('vi-VN').format(l.unitPriceVnd)}</td>
+              <td class="num">${fmt(l.lineAmountVnd)}</td>
+            </tr>
+          `).join('');
+
+          document.getElementById('invoiceTotalBox').innerHTML = `
+            <div>Tiền điện trước thuế: <strong>${fmt(inv.subtotalVnd)}</strong> · VAT (${(inv.vatBasisPoints / 100).toFixed(0)}%): <strong>${fmt(inv.vatAmountVnd)}</strong></div>
+            <div class="total-amount">${fmt(inv.totalVnd)}</div>
+          `;
         }
 
-        document.getElementById('subtotalVnd').textContent = fmt(data.subtotalVnd);
-        document.getElementById('vatVnd').textContent = fmt(data.vatAmountVnd);
-        document.getElementById('totalVnd').textContent = fmt(data.totalVnd);
-        resultCard.style.display = 'block';
+        renderHistoryChart(data.history || []);
+        renderRequests(data.requests || []);
       } catch (err) {
-        errorBox.textContent = err.message || 'Lỗi tra cứu dữ liệu.';
-        errorBox.style.display = 'block';
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = 'Tra cứu';
+        showAlert('lookupAlert', 'Không thể kết nối máy chủ API.', false);
       }
+    }
+
+    function renderHistoryChart(history) {
+      const chart = document.getElementById('historyChart');
+      if (!history.length) {
+        chart.innerHTML = '<div style="color:var(--muted); font-size:13px;">Chưa có dữ liệu lịch sử tiêu thụ.</div>';
+        return;
+      }
+
+      const maxKwh = Math.max(...history.map(h => h.consumptionKwh), 1);
+      chart.innerHTML = history.map(h => {
+        const px = Math.max(12, Math.round((h.consumptionKwh / maxKwh) * 120));
+        return `
+          <div class="bar-col" title="${h.label}: ${fmtKwh(h.consumptionKwh)} - ${fmt(h.totalVnd)}">
+            <div style="font-weight:700; color:var(--text);">${h.consumptionKwh}</div>
+            <div class="bar ${h.isPaid ? 'paid' : ''}" style="height:${px}px;"></div>
+            <div style="color:var(--muted);">${h.label}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function openDynamicQr(invoiceId) {
+      hideAlert('payAlert');
+      const res = await fetch('/api/v1/portal/create-qr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoiceId })
+      });
+      const qr = await res.json();
+      if (!res.ok) {
+        showAlert('lookupAlert', qr.error || 'Không tạo được mã VietQR.', false);
+        return;
+      }
+
+      const matrix = document.getElementById('qrMatrix');
+      const seed = qr.qrPayload || qr.bankReferenceCode;
+      let cells = '';
+      for (let i = 0; i < 64; i++) {
+        const ch = seed.charCodeAt(i % seed.length) + i;
+        const on = (ch % 2 === 0) || (i < 10 && i % 2 === 0);
+        cells += `<div class="qr-cell ${on ? 'on' : ''}"></div>`;
+      }
+      matrix.innerHTML = cells;
+
+      document.getElementById('qrDetails').innerHTML = `
+        <div><strong>Số hóa đơn:</strong> ${qr.invoiceNumber} · <strong>Số tiền:</strong> <span style="color:var(--evn-red); font-weight:800;">${fmt(qr.amountVnd)}</span></div>
+        <div><strong>Mã tham chiếu giao dịch:</strong> <code>${qr.bankReferenceCode}</code></div>
+        <div><strong>Nội dung chuyển khoản:</strong> <code>${qr.transferContent}</code></div>
+      `;
+      document.getElementById('qrBox').classList.add('show');
+    }
+
+    async function simulateVietQrPay() {
+      if (!currentInvoiceId) return;
+      const res = await fetch('/api/v1/portal/simulate-vietqr-pay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoiceId: currentInvoiceId })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showAlert('lookupAlert', data.message || data.error || 'Thanh toán VietQR thất bại.', false);
+        return;
+      }
+
+      await loadCustomerOverview();
+      document.getElementById('qrSection').classList.remove('hidden');
+      showAlert('payAlert', data.message || 'Thanh toán VietQR thành công!', true);
+    }
+
+    async function estimateBill() {
+      hideAlert('estAlert');
+      const kwh = Number(document.getElementById('estKwh').value || 0);
+      const householdCount = Number(document.getElementById('estHouseholds').value || 1);
+      const res = await fetch(`/api/v1/portal/estimate?kwh=${kwh}&householdCount=${householdCount}`);
+      const data = await res.json();
+      if (!res.ok) {
+        document.getElementById('estResult').classList.add('hidden');
+        showAlert('estAlert', data.error || 'Dữ liệu ước tính không hợp lệ.', false);
+        return;
+      }
+
+      document.getElementById('estResult').classList.remove('hidden');
+      document.getElementById('estBody').innerHTML = (data.lines || []).map(l => `
+        <tr>
+          <td>Bậc ${l.tierOrder}: ${l.tierDescription}</td>
+          <td class="num">${l.kwh}</td>
+          <td class="num">${new Intl.NumberFormat('vi-VN').format(l.unitPriceVnd)}</td>
+          <td class="num">${fmt(l.lineAmountVnd)}</td>
+        </tr>
+      `).join('');
+
+      document.getElementById('estTotalBox').innerHTML = `
+        <div>Trước thuế: <strong>${fmt(data.subtotalVnd)}</strong> · VAT (${(data.vatBasisPoints / 100).toFixed(0)}%): <strong>${fmt(data.vatAmountVnd)}</strong></div>
+        <div class="total-amount">${fmt(data.totalVnd)}</div>
+      `;
+    }
+
+    async function submitPortalRequest() {
+      hideAlert('reqAlert');
+      const payload = {
+        customerCode: document.getElementById('reqCustomerCode').value.trim() || null,
+        requestType: document.getElementById('reqType').value,
+        applicantName: document.getElementById('reqName').value.trim(),
+        phone: document.getElementById('reqPhone').value.trim(),
+        address: document.getElementById('reqAddress').value.trim(),
+        description: document.getElementById('reqDesc').value.trim()
+      };
+
+      const res = await fetch('/api/v1/portal/requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showAlert('reqAlert', data.error || 'Vui lòng kiểm tra thông tin yêu cầu.', false);
+        return;
+      }
+
+      showAlert('reqAlert', `Đã tiếp nhận yêu cầu mã ${data.requestCode}. Điện lực sẽ liên hệ SĐT ${data.phone}.`, true);
+      document.getElementById('reqDesc').value = '';
+      if (payload.customerCode) {
+        document.getElementById('customerCodeInput').value = payload.customerCode;
+        await loadCustomerOverview();
+      }
+    }
+
+    function renderRequests(requests) {
+      const card = document.getElementById('reqHistoryCard');
+      if (!requests.length) {
+        card.classList.add('hidden');
+        return;
+      }
+      card.classList.remove('hidden');
+      document.getElementById('reqHistoryBody').innerHTML = requests.map(r => `
+        <tr>
+          <td><strong>${r.requestCode}</strong></td>
+          <td>${r.requestType}</td>
+          <td>${r.description}</td>
+          <td>${r.status}</td>
+          <td>${r.responseNote || 'Đang chờ tiếp nhận'}</td>
+        </tr>
+      `).join('');
+    }
+
+    document.getElementById('customerCodeInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') loadCustomerOverview();
     });
+    loadCustomerOverview();
   </script>
 </body>
 </html>

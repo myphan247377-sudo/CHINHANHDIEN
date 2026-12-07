@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using DienChiNhanh.Core.Billing;
 using DienChiNhanh.Core.Entities;
 using DienChiNhanh.Core.Security;
@@ -7,10 +8,13 @@ using Microsoft.EntityFrameworkCore;
 namespace DienChiNhanh.Data.Services;
 
 /// <summary>
-/// Use case xác thực đăng nhập và quản lý tài khoản phân quyền tại chi nhánh.
+/// Use case xác thực đăng nhập, khóa tạm 15 phút khi sai 5 lần (HTTP 423), Refresh Token và quản lý RBAC 6 vai trò.
 /// </summary>
 public sealed class AuthService
 {
+    public const int MaxFailedLoginAttempts = 5;
+    public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
+
     private readonly IDbContextFactory<AppDbContext> _contextFactory;
 
     public AuthService(IDbContextFactory<AppDbContext> contextFactory)
@@ -19,6 +23,15 @@ public sealed class AuthService
     }
 
     public async Task<UserDto> AuthenticateAsync(
+        string username,
+        string password,
+        CancellationToken cancellationToken = default)
+    {
+        var (user, _, _) = await AuthenticateWithRefreshAsync(username, password, cancellationToken);
+        return user;
+    }
+
+    public async Task<(UserDto User, string RefreshToken, DateTime RefreshExpiresUtc)> AuthenticateWithRefreshAsync(
         string username,
         string password,
         CancellationToken cancellationToken = default)
@@ -36,12 +49,11 @@ public sealed class AuthService
 
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var user = await db.AppUsers
-            .AsNoTracking()
             .FirstOrDefaultAsync(u => u.Username.ToLower() == normalized, cancellationToken);
 
-        if (user is null || !PasswordHasher.VerifyPassword(password, user.PasswordHash))
+        if (user is null)
         {
-            throw new DomainValidationException("Tên đăng nhập hoặc mật khẩu không đúng.", "Password");
+            throw new DomainValidationException("Thông tin đăng nhập không đúng.", "Password");
         }
 
         if (!user.IsActive)
@@ -49,7 +61,75 @@ public sealed class AuthService
             throw new DomainValidationException("Tài khoản này đã bị tạm khóa. Vui lòng liên hệ Quản trị viên.", "Username");
         }
 
-        return MapDto(user);
+        var nowUtc = DateTime.UtcNow;
+        if (user.LockoutEndUtc.HasValue)
+        {
+            if (user.LockoutEndUtc.Value > nowUtc)
+            {
+                throw new DomainValidationException(
+                    "Tài khoản đang bị tạm khóa 15 phút do nhập sai mật khẩu quá 5 lần.",
+                    "AccountLocked");
+            }
+
+            user.LockoutEndUtc = null;
+            user.FailedLoginCount = 0;
+        }
+
+        if (!PasswordHasher.VerifyPassword(password, user.PasswordHash))
+        {
+            user.FailedLoginCount++;
+            if (user.FailedLoginCount >= MaxFailedLoginAttempts)
+            {
+                user.LockoutEndUtc = nowUtc.Add(LockoutDuration);
+                await db.SaveChangesAsync(cancellationToken);
+                throw new DomainValidationException(
+                    "Tài khoản đã bị tạm khóa 15 phút do nhập sai mật khẩu 5 lần liên tiếp.",
+                    "AccountLocked");
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            throw new DomainValidationException("Thông tin đăng nhập không đúng.", "Password");
+        }
+
+        var refreshToken = GenerateRefreshToken();
+        var refreshExpiry = nowUtc.AddDays(7);
+
+        user.FailedLoginCount = 0;
+        user.LockoutEndUtc = null;
+        user.RefreshToken = refreshToken;
+        user.RefreshTokenExpiryUtc = refreshExpiry;
+        await db.SaveChangesAsync(cancellationToken);
+
+        return (MapDto(user), refreshToken, refreshExpiry);
+    }
+
+    public async Task<(UserDto User, string RefreshToken, DateTime RefreshExpiresUtc)> RefreshTokenAsync(
+        string refreshToken,
+        CancellationToken cancellationToken = default)
+    {
+        var token = (refreshToken ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            throw new DomainValidationException("Refresh token không hợp lệ.", "RefreshToken");
+        }
+
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var user = await db.AppUsers
+            .FirstOrDefaultAsync(u => u.RefreshToken == token, cancellationToken);
+
+        if (user is null || !user.IsActive ||
+            !user.RefreshTokenExpiryUtc.HasValue || user.RefreshTokenExpiryUtc.Value <= DateTime.UtcNow)
+        {
+            throw new DomainValidationException("Phiên làm mới đã hết hạn hoặc không hợp lệ.", "RefreshToken");
+        }
+
+        var newToken = GenerateRefreshToken();
+        var newExpiry = DateTime.UtcNow.AddDays(7);
+        user.RefreshToken = newToken;
+        user.RefreshTokenExpiryUtc = newExpiry;
+        await db.SaveChangesAsync(cancellationToken);
+
+        return (MapDto(user), newToken, newExpiry);
     }
 
     public async Task<IReadOnlyList<UserDto>> GetAllUsersAsync(CancellationToken cancellationToken = default)
@@ -167,8 +247,20 @@ public sealed class AuthService
         }
 
         user.IsActive = isActive;
+        if (isActive)
+        {
+            user.FailedLoginCount = 0;
+            user.LockoutEndUtc = null;
+        }
+
         await db.SaveChangesAsync(cancellationToken);
     }
+
+    private static string GenerateRefreshToken() =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace('+', '-')
+            .Replace('/', '_')
+            .TrimEnd('=');
 
     private static UserDto MapDto(AppUser user) =>
         new(

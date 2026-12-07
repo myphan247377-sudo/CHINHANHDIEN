@@ -27,9 +27,18 @@ public sealed class InvoiceService
             .AsNoTracking()
             .Include(r => r.Meter)
                 .ThenInclude(m => m.Customer)
+            .Include(r => r.Meter)
+                .ThenInclude(m => m.Contract)
             .Include(r => r.BillingPeriod)
             .FirstOrDefaultAsync(r => r.Id == readingId, cancellationToken)
             ?? throw new DomainValidationException("Không tìm thấy bản ghi chỉ số để xem trước hóa đơn.");
+
+        if (reading.ApprovalStatus == ReadingApprovalStatus.AnomalyWarning)
+        {
+            throw new DomainValidationException(
+                "Chỉ số đang ở trạng thái cảnh báo bất thường (±30% / 0 kWh), cần phúc tra và phê duyệt trước khi tính tiền.",
+                "ApprovalStatus");
+        }
 
         var customerType = reading.Meter.Customer.CustomerType;
         var tariff = await FindApplicableTariffAsync(
@@ -39,7 +48,7 @@ public sealed class InvoiceService
             customerType,
             cancellationToken);
 
-        var tariffSpec = ToTariffSpec(tariff);
+        var tariffSpec = ToTariffSpec(tariff, customerType);
         var calculation = TariffCalculator.Calculate(reading.ConsumptionKwh, tariffSpec);
 
         return new InvoicePreviewDto(
@@ -129,6 +138,8 @@ public sealed class InvoiceService
             var reading = await db.MeterReadings
                 .Include(r => r.Meter)
                     .ThenInclude(m => m.Customer)
+                .Include(r => r.Meter)
+                    .ThenInclude(m => m.Contract)
                 .Include(r => r.BillingPeriod)
                 .FirstOrDefaultAsync(r => r.Id == readingId, cancellationToken)
                 ?? throw new DomainValidationException("Không tìm thấy bản ghi chỉ số để phát hành hóa đơn.");
@@ -138,9 +149,17 @@ public sealed class InvoiceService
                 throw new DomainValidationException("Chỉ số này đã được phát hành hóa đơn trước đó.");
             }
 
+            if (reading.ApprovalStatus == ReadingApprovalStatus.AnomalyWarning)
+            {
+                throw new DomainValidationException(
+                    "Chỉ số đang ở trạng thái cảnh báo bất thường (±30% / 0 kWh), cần phúc tra và phê duyệt trước khi phát hành hóa đơn.",
+                    "ApprovalStatus");
+            }
+
             var alreadyExists = await db.Invoices.AnyAsync(
-                i => i.MeterReadingId == reading.Id ||
-                     (i.MeterId == reading.MeterId && i.BillingPeriodId == reading.BillingPeriodId),
+                i => i.InvoiceKind == InvoiceKind.Original &&
+                     (i.MeterReadingId == reading.Id ||
+                      (i.MeterId == reading.MeterId && i.BillingPeriodId == reading.BillingPeriodId)),
                 cancellationToken);
 
             if (alreadyExists)
@@ -156,7 +175,7 @@ public sealed class InvoiceService
                 customerType,
                 cancellationToken);
 
-            var calculation = TariffCalculator.Calculate(reading.ConsumptionKwh, ToTariffSpec(tariff));
+            var calculation = TariffCalculator.Calculate(reading.ConsumptionKwh, ToTariffSpec(tariff, customerType));
             var issuedAt = DateTime.Now;
             var invoiceNumber = await GenerateNextInvoiceNumberAsync(
                 db,
@@ -169,14 +188,20 @@ public sealed class InvoiceService
                 InvoiceNumber = invoiceNumber,
                 MeterReadingId = reading.Id,
                 MeterId = reading.MeterId,
+                ContractId = reading.Meter.ContractId,
                 BillingPeriodId = reading.BillingPeriodId,
                 TariffVersionId = tariff.Id,
+                InvoiceKind = InvoiceKind.Original,
+                SeriesSymbol = "1C26TĐL",
+                DueDate = DateOnly.FromDateTime(issuedAt.AddDays(15)),
+                InvoiceStatus = InvoiceStatus.Unpaid,
                 CustomerCodeSnapshot = reading.Meter.Customer.Code,
                 CustomerNameSnapshot = reading.Meter.Customer.FullName,
                 CustomerAddressSnapshot = reading.Meter.Customer.Address,
                 MeterSerialSnapshot = reading.Meter.SerialNumber,
                 TariffSourceSnapshot = tariff.SourceLabel,
                 CustomerTypeSnapshot = customerType,
+                HouseholdCountSnapshot = reading.Meter.Contract?.HouseholdCount ?? 1,
                 PeriodYear = reading.BillingPeriod.Year,
                 PeriodMonth = reading.BillingPeriod.Month,
                 OldIndex = reading.OldIndex,
@@ -184,6 +209,8 @@ public sealed class InvoiceService
                 CarryoverKwh = reading.CarryoverKwh,
                 ConsumptionKwh = reading.ConsumptionKwh,
                 SubtotalVnd = calculation.SubtotalVnd,
+                SurchargeVnd = 0,
+                RefundVnd = 0,
                 VatBasisPoints = calculation.VatBasisPoints,
                 VatAmountVnd = calculation.VatAmountVnd,
                 TotalVnd = calculation.TotalVnd,
@@ -196,6 +223,7 @@ public sealed class InvoiceService
                     ToKwh = line.ToKwh,
                     Kwh = line.Kwh,
                     UnitPriceVnd = line.UnitPriceVnd,
+                    UnitPriceDecimal = line.UnitPriceVnd,
                     LineAmountVnd = line.LineAmountVnd
                 }).ToList()
             };
@@ -346,31 +374,69 @@ public sealed class InvoiceService
         CancellationToken cancellationToken)
     {
         var periodStart = PeriodHelper.GetPeriodStartDate(year, month);
-        var tariff = await db.TariffVersions
+
+        var candidates = await db.TariffVersions
             .AsNoTracking()
             .Include(v => v.Tiers)
-            .Where(v => v.CustomerType == customerType && v.EffectiveFrom <= periodStart)
+                .ThenInclude(t => t.TariffGroup)
+            .Where(v => v.EffectiveFrom <= periodStart)
             .OrderByDescending(v => v.EffectiveFrom)
-            .FirstOrDefaultAsync(cancellationToken);
+            .ToListAsync(cancellationToken);
 
-        if (tariff is null)
+        var exact = candidates.FirstOrDefault(v => v.CustomerType == customerType);
+        if (exact is not null)
         {
-            var groupLabel = customerType == CustomerType.Business ? "Kinh doanh" : "Sinh hoạt";
-            throw new DomainValidationException(
-                $"Chưa có biểu giá nhóm {groupLabel} hiệu lực cho kỳ {PeriodHelper.FormatPeriod(year, month)}. Chỉ số được giữ ở trạng thái nháp.",
-                "Tariff");
+            return exact;
         }
 
-        return tariff;
+        if (customerType == CustomerType.Business)
+        {
+            var fallbackWithBizGroup = candidates.FirstOrDefault(v =>
+                v.Tiers.Any(t => t.TariffGroup is not null && t.TariffGroup.Code == "KD_KHAC"));
+            if (fallbackWithBizGroup is not null)
+            {
+                return fallbackWithBizGroup;
+            }
+        }
+
+        var groupLabel = customerType == CustomerType.Business ? "Kinh doanh" : "Sinh hoạt";
+        throw new DomainValidationException(
+            $"Chưa có biểu giá nhóm {groupLabel} hiệu lực cho kỳ {PeriodHelper.FormatPeriod(year, month)}. Chỉ số được giữ ở trạng thái nháp.",
+            "Tariff");
     }
 
-    private static TariffSpec ToTariffSpec(TariffVersion tariff) =>
-        new(
-            tariff.VatBasisPoints,
-            tariff.Tiers
-                .OrderBy(t => t.TierOrder)
-                .Select(t => new TariffTierSpec(t.TierOrder, t.UpperBoundKwh, t.UnitPriceVnd))
-                .ToList());
+    private static TariffSpec ToTariffSpec(TariffVersion tariff, CustomerType customerType)
+    {
+        var tiers = tariff.Tiers.AsEnumerable();
+        if (tiers.Any(t => t.TariffGroup is not null))
+        {
+            if (customerType == CustomerType.Household)
+            {
+                tiers = tiers.Where(t => t.TariffGroup is null || t.TariffGroup.Code == "SH");
+            }
+            else if (tariff.CustomerType == CustomerType.Business)
+            {
+                tiers = tiers.Where(t => t.TariffGroup is null || t.TariffGroup.LegacyCustomerType == CustomerType.Business);
+            }
+            else
+            {
+                tiers = tiers.Where(t =>
+                    t.TariffGroup is not null &&
+                    t.TariffGroup.Code == "KD_KHAC" &&
+                    t.TimeSlot == TariffTimeSlot.Normal);
+            }
+        }
+
+        var mapped = tiers
+            .OrderBy(t => t.TierOrder)
+            .Select((t, idx) => new TariffTierSpec(
+                tariff.CustomerType != customerType ? idx + 1 : t.TierOrder,
+                t.UpperBoundKwh,
+                t.UnitPriceVnd))
+            .ToList();
+
+        return new TariffSpec(tariff.VatBasisPoints, mapped);
+    }
 
     private static async Task<string> GenerateNextInvoiceNumberAsync(
         AppDbContext db,
@@ -436,5 +502,10 @@ public sealed class InvoiceService
             CarryoverKwh: invoice.CarryoverKwh,
             CustomerTypeSnapshot: invoice.CustomerTypeSnapshot,
             PaymentMethod: payment?.PaymentMethod,
-            PaymentNote: payment?.Note);
+            PaymentNote: payment?.Note,
+            InvoiceSeries: string.IsNullOrWhiteSpace(invoice.SeriesSymbol) ? "1C26TĐL" : invoice.SeriesSymbol,
+            TaxAuthorityCode: invoice.TaxAuthorityCode,
+            DueDate: invoice.DueDate,
+            InvoiceStatus: invoice.InvoiceStatus,
+            SignedAt: invoice.SignedAt);
 }

@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace DienChiNhanh.Data.Services;
 
 /// <summary>
-/// Use case ghi nhận và tra cứu nhật ký thao tác nghiệp vụ toàn hệ thống.
+/// Use case ghi nhận bất biến (INSERT-only) và tra cứu nhật ký kiểm toán nghiệp vụ &amp; bảo mật.
 /// </summary>
 public sealed class AuditService
 {
@@ -24,6 +24,19 @@ public sealed class AuditService
         string entityType,
         string entityKey,
         string summary,
+        CancellationToken cancellationToken = default) =>
+        await LogWithDiffAsync(username, actorFullName, actorRole, action, entityType, entityKey, summary, null, null, cancellationToken);
+
+    public async Task LogWithDiffAsync(
+        string username,
+        string actorFullName,
+        string actorRole,
+        string action,
+        string entityType,
+        string entityKey,
+        string summary,
+        string? oldDataJson = null,
+        string? newDataJson = null,
         CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
@@ -37,7 +50,9 @@ public sealed class AuditService
             Action = Truncate(action, 80),
             EntityType = Truncate(entityType, 50),
             EntityKey = Truncate(entityKey, 80),
-            Summary = Truncate(summary, 400)
+            Summary = Truncate(summary, 400),
+            OldDataJson = oldDataJson,
+            NewDataJson = newDataJson
         });
 
         await db.SaveChangesAsync(cancellationToken);
@@ -90,7 +105,9 @@ public sealed class AuditService
             Action: a.Action,
             EntityType: a.EntityType,
             EntityKey: a.EntityKey,
-            Summary: a.Summary))
+            Summary: a.Summary,
+            OldDataJson: a.OldDataJson,
+            NewDataJson: a.NewDataJson))
             .ToList();
     }
 

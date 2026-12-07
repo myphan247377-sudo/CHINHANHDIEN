@@ -57,6 +57,12 @@ public partial class App : Application
         services.AddSingleton<AuditService>();
         services.AddSingleton<AiAssistantService>();
         services.AddSingleton<MeterOcrService>();
+        services.AddSingleton<ContractService>();
+        services.AddSingleton<InspectionService>();
+        services.AddSingleton<EInvoiceService>();
+        services.AddSingleton<VietQrPaymentService>();
+        services.AddSingleton<DebtCutoffService>();
+        services.AddSingleton<CustomerPortalService>();
         services.AddSingleton<AppUpdateService>();
         services.AddSingleton<IUserDialogService, WpfUserDialogService>();
 

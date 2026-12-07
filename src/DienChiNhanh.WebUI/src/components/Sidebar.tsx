@@ -14,6 +14,7 @@ import {
   LogOut,
   Sparkles,
   DownloadCloud,
+  Workflow,
 } from 'lucide-react';
 import { AppInfoDto, AppVersionCheckResult, TabKey, UserDto, UserRole } from '../lib/types';
 import { formatRoleName } from '../views/AdminView';
@@ -35,7 +36,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     label: 'Tổng quan chi nhánh',
     shortLabel: 'Tổng quan',
     description: 'Biểu đồ 6 kỳ, sản lượng, doanh thu & cảnh báo',
-    allowedRoles: ['Admin', 'MeterReader', 'BillingClerk', 'Cashier'],
+    allowedRoles: ['Admin', 'BranchDirector', 'MeterReader', 'BillingClerk', 'Cashier', 'Customer'],
     icon: LayoutDashboard,
   },
   {
@@ -44,7 +45,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     label: 'Khách hàng & công tơ',
     shortLabel: 'Khách hàng',
     description: 'Quản lý hộ Sinh hoạt / Kinh doanh & đổi công tơ',
-    allowedRoles: ['Admin', 'MeterReader'],
+    allowedRoles: ['Admin', 'BranchDirector', 'MeterReader'],
     icon: Users,
   },
   {
@@ -62,7 +63,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     label: 'Biểu giá bậc thang',
     shortLabel: 'Biểu giá',
     description: 'Thiết lập giá Sinh hoạt / Kinh doanh & VAT',
-    allowedRoles: ['Admin', 'BillingClerk'],
+    allowedRoles: ['Admin', 'BranchDirector', 'BillingClerk'],
     icon: Layers,
   },
   {
@@ -71,21 +72,30 @@ export const NAV_ITEMS: NavItemConfig[] = [
     label: 'Hóa đơn & thu tiền',
     shortLabel: 'Hóa đơn',
     description: 'Xem trước, phát hành, thu tiền & in A4',
-    allowedRoles: ['Admin', 'BillingClerk', 'Cashier'],
+    allowedRoles: ['Admin', 'BranchDirector', 'BillingClerk', 'Cashier', 'Customer'],
     icon: ReceiptText,
   },
   {
-    key: 'reports',
+    key: 'operations',
     step: '05',
+    label: 'Nghiệp vụ ProMax',
+    shortLabel: 'ProMax',
+    description: 'Hợp đồng đa mục đích, AMR ±30%, HĐĐT CQT, VietQR & Cắt điện',
+    allowedRoles: ['Admin', 'BranchDirector', 'MeterReader', 'BillingClerk', 'Cashier'],
+    icon: Workflow,
+  },
+  {
+    key: 'reports',
+    step: '06',
     label: 'Báo cáo đối chiếu',
     shortLabel: 'Báo cáo',
-    description: 'Thống kê sản lượng, công nợ & xuất CSV',
-    allowedRoles: ['Admin', 'BillingClerk', 'Cashier'],
+    description: 'Thống kê sản lượng, VAT, tuổi nợ & xuất CSV',
+    allowedRoles: ['Admin', 'BranchDirector', 'BillingClerk', 'Cashier'],
     icon: BarChart3,
   },
   {
     key: 'admin',
-    step: '06',
+    step: '07',
     label: 'Tài khoản & Nhật ký',
     shortLabel: 'Quản trị',
     description: 'Phân quyền nhân viên & nhật ký thao tác',
@@ -94,11 +104,11 @@ export const NAV_ITEMS: NavItemConfig[] = [
   },
   {
     key: 'ai',
-    step: '07',
+    step: '08',
     label: 'Trợ lý AI Insights',
     shortLabel: 'Trợ lý AI',
     description: 'Hỏi đáp tiếng Việt tự nhiên & phân tích công nợ',
-    allowedRoles: ['Admin', 'MeterReader', 'BillingClerk', 'Cashier'],
+    allowedRoles: ['Admin', 'BranchDirector', 'MeterReader', 'BillingClerk', 'Cashier'],
     icon: Sparkles,
   },
 ];

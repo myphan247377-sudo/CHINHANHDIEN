@@ -8,7 +8,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace DienChiNhanh.Api.Security;
 
 /// <summary>
-/// Tạo và xác thực JWT Bearer token cho phiên làm việc nhân viên qua Web API & SignalR.
+/// Tạo và xác thực JWT Bearer token cho phiên làm việc RBAC 6 vai trò qua Web API &amp; SignalR.
 /// </summary>
 public sealed class JwtTokenService
 {
@@ -29,7 +29,7 @@ public sealed class JwtTokenService
         _expiresHours = int.TryParse(configuration["Jwt:ExpiresHours"], out var h) && h > 0 ? h : 12;
     }
 
-    public (string Token, DateTime ExpiresAtUtc) GenerateToken(UserDto user)
+    public (string Token, DateTime ExpiresAtUtc) GenerateToken(UserDto user, int? customerId = null)
     {
         var expiresAtUtc = DateTime.UtcNow.AddHours(_expiresHours);
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_signingKey));
@@ -44,6 +44,11 @@ public sealed class JwtTokenService
             new(ClaimTypes.Role, user.Role.ToString()),
             new("isActive", user.IsActive ? "true" : "false")
         };
+
+        if (customerId.HasValue)
+        {
+            claims.Add(new Claim("customerId", customerId.Value.ToString()));
+        }
 
         var token = new JwtSecurityToken(
             issuer: _issuer,
@@ -89,9 +94,11 @@ public sealed class JwtTokenService
     public static string FormatRoleLabel(UserRole role) => role switch
     {
         UserRole.Admin => "Quản trị viên",
-        UserRole.MeterReader => "NV Ghi điện",
-        UserRole.BillingClerk => "NV Lập hóa đơn",
-        UserRole.Cashier => "Thu ngân",
+        UserRole.MeterReader => "NV Ghi chỉ số",
+        UserRole.BillingClerk => "NV Kinh doanh",
+        UserRole.Cashier => "NV Thu ngân / Kế toán",
+        UserRole.BranchDirector => "Giám đốc Chi nhánh",
+        UserRole.Customer => "Khách hàng",
         _ => role.ToString()
     };
 }

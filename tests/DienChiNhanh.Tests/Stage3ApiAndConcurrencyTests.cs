@@ -32,38 +32,38 @@ public sealed class Stage3ApiAndConcurrencyTests
         await using var scope = await SqlServerTestScope.CreateInitializedAsync();
         var service = new CustomerMeterService(scope.ContextFactory);
 
-        var items = await service.SearchAsync("KH001");
-        var kh001 = Assert.Single(items);
-        Assert.False(string.IsNullOrWhiteSpace(kh001.CustomerRowVersion));
+        var items = await service.SearchAsync("PE01001289");
+        var kh = Assert.Single(items);
+        Assert.False(string.IsNullOrWhiteSpace(kh.CustomerRowVersion));
 
         var updatedFirst = await service.SaveAsync(new SaveCustomerMeterRequest(
-            CustomerId: kh001.CustomerId,
-            MeterId: kh001.MeterId,
-            CustomerCode: kh001.CustomerCode,
-            FullName: "Nguyễn Văn An (Lần 1)",
-            Address: kh001.Address,
-            MeterSerialNumber: kh001.MeterSerialNumber,
-            StartYear: kh001.StartYear,
-            StartMonth: kh001.StartMonth,
-            InitialIndex: kh001.InitialIndex,
-            CustomerType: kh001.CustomerType,
-            CustomerRowVersion: kh001.CustomerRowVersion));
+            CustomerId: kh.CustomerId,
+            MeterId: kh.MeterId,
+            CustomerCode: kh.CustomerCode,
+            FullName: "Nguyễn Hoàng Nam (Lần 1)",
+            Address: kh.Address,
+            MeterSerialNumber: kh.MeterSerialNumber,
+            StartYear: kh.StartYear,
+            StartMonth: kh.StartMonth,
+            InitialIndex: kh.InitialIndex,
+            CustomerType: kh.CustomerType,
+            CustomerRowVersion: kh.CustomerRowVersion));
 
-        Assert.NotEqual(kh001.CustomerRowVersion, updatedFirst.CustomerRowVersion);
+        Assert.NotEqual(kh.CustomerRowVersion, updatedFirst.CustomerRowVersion);
 
         var ex = await Assert.ThrowsAsync<DomainValidationException>(() =>
             service.SaveAsync(new SaveCustomerMeterRequest(
-                CustomerId: kh001.CustomerId,
-                MeterId: kh001.MeterId,
-                CustomerCode: kh001.CustomerCode,
-                FullName: "Nguyễn Văn An (Ghi đè cũ)",
-                Address: kh001.Address,
-                MeterSerialNumber: kh001.MeterSerialNumber,
-                StartYear: kh001.StartYear,
-                StartMonth: kh001.StartMonth,
-                InitialIndex: kh001.InitialIndex,
-                CustomerType: kh001.CustomerType,
-                CustomerRowVersion: kh001.CustomerRowVersion)));
+                CustomerId: kh.CustomerId,
+                MeterId: kh.MeterId,
+                CustomerCode: kh.CustomerCode,
+                FullName: "Nguyễn Hoàng Nam (Ghi đè cũ)",
+                Address: kh.Address,
+                MeterSerialNumber: kh.MeterSerialNumber,
+                StartYear: kh.StartYear,
+                StartMonth: kh.StartMonth,
+                InitialIndex: kh.InitialIndex,
+                CustomerType: kh.CustomerType,
+                CustomerRowVersion: kh.CustomerRowVersion)));
 
         Assert.Contains("RowVersion", ex.FieldName ?? string.Empty);
     }
@@ -75,19 +75,19 @@ public sealed class Stage3ApiAndConcurrencyTests
         var customerService = new CustomerMeterService(scope.ContextFactory);
         var readingService = new ReadingService(scope.ContextFactory);
 
-        var kh001 = Assert.Single(await customerService.SearchAsync("KH001"));
+        var kh = Assert.Single(await customerService.SearchAsync("PE01001289"));
 
-        await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, 1300);
-        var entriesAfterFirstSave = await readingService.GetEntriesForPeriodAsync(2026, 1, "KH001");
+        await readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 11, 12500);
+        var entriesAfterFirstSave = await readingService.GetEntriesForPeriodAsync(2026, 11, "PE01001289");
         var entry = Assert.Single(entriesAfterFirstSave);
         Assert.False(string.IsNullOrWhiteSpace(entry.RowVersion));
 
         // Cập nhật lần 2 với RowVersion mới nhất -> thành công.
-        await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, 1315, entry.RowVersion);
+        await readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 11, 12515, entry.RowVersion);
 
         // Cập nhật lần 3 bằng RowVersion cũ -> phải bị chặn xung đột đồng thời.
         var ex = await Assert.ThrowsAsync<DomainValidationException>(() =>
-            readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, 1320, entry.RowVersion));
+            readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 11, 12520, entry.RowVersion));
 
         Assert.Equal("RowVersion", ex.FieldName);
     }
@@ -129,46 +129,46 @@ public sealed class Stage3ApiAndConcurrencyTests
         var token = await LoginAndGetTokenAsync(client, "admin", "admin123");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-        var customers = await client.GetFromJsonAsync<List<CustomerMeterDto>>("/api/customers?searchText=KH001", JsonOptions);
-        var kh001 = Assert.Single(customers!);
+        var customers = await client.GetFromJsonAsync<List<CustomerMeterDto>>("/api/customers?searchText=PE01001289", JsonOptions);
+        var kh = Assert.Single(customers!);
 
         // Cập nhật khách hàng lần 1 thành công
         var update1Res = await client.PostAsJsonAsync("/api/customers", new SaveCustomerMeterRequest(
-            CustomerId: kh001.CustomerId,
-            MeterId: kh001.MeterId,
-            CustomerCode: kh001.CustomerCode,
-            FullName: "Nguyễn Văn An API",
-            Address: kh001.Address,
-            MeterSerialNumber: kh001.MeterSerialNumber,
-            StartYear: kh001.StartYear,
-            StartMonth: kh001.StartMonth,
-            InitialIndex: kh001.InitialIndex,
-            CustomerType: kh001.CustomerType,
-            CustomerRowVersion: kh001.CustomerRowVersion), JsonOptions);
+            CustomerId: kh.CustomerId,
+            MeterId: kh.MeterId,
+            CustomerCode: kh.CustomerCode,
+            FullName: "Nguyễn Hoàng Nam API",
+            Address: kh.Address,
+            MeterSerialNumber: kh.MeterSerialNumber,
+            StartYear: kh.StartYear,
+            StartMonth: kh.StartMonth,
+            InitialIndex: kh.InitialIndex,
+            CustomerType: kh.CustomerType,
+            CustomerRowVersion: kh.CustomerRowVersion), JsonOptions);
         Assert.Equal(HttpStatusCode.OK, update1Res.StatusCode);
 
         // Gửi lại CustomerRowVersion cũ -> API trả về 409 Conflict
         var conflictRes = await client.PostAsJsonAsync("/api/customers", new SaveCustomerMeterRequest(
-            CustomerId: kh001.CustomerId,
-            MeterId: kh001.MeterId,
-            CustomerCode: kh001.CustomerCode,
-            FullName: "Nguyễn Văn An Stale",
-            Address: kh001.Address,
-            MeterSerialNumber: kh001.MeterSerialNumber,
-            StartYear: kh001.StartYear,
-            StartMonth: kh001.StartMonth,
-            InitialIndex: kh001.InitialIndex,
-            CustomerType: kh001.CustomerType,
-            CustomerRowVersion: kh001.CustomerRowVersion), JsonOptions);
+            CustomerId: kh.CustomerId,
+            MeterId: kh.MeterId,
+            CustomerCode: kh.CustomerCode,
+            FullName: "Nguyễn Hoàng Nam Stale",
+            Address: kh.Address,
+            MeterSerialNumber: kh.MeterSerialNumber,
+            StartYear: kh.StartYear,
+            StartMonth: kh.StartMonth,
+            InitialIndex: kh.InitialIndex,
+            CustomerType: kh.CustomerType,
+            CustomerRowVersion: kh.CustomerRowVersion), JsonOptions);
         Assert.Equal(HttpStatusCode.Conflict, conflictRes.StatusCode);
 
         // Ghi chỉ số -> phát hành hóa đơn -> thu tiền qua API
         var saveReadingRes = await client.PostAsJsonAsync("/api/readings/draft", new
         {
-            meterId = kh001.MeterId,
+            meterId = kh.MeterId,
             year = 2026,
-            month = 1,
-            newIndex = kh001.InitialIndex + 80
+            month = 11,
+            newIndex = kh.InitialIndex + 80
         });
         Assert.Equal(HttpStatusCode.OK, saveReadingRes.StatusCode);
         var savedReading = await saveReadingRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
@@ -189,7 +189,7 @@ public sealed class Stage3ApiAndConcurrencyTests
 
         // Khách hàng tra cứu ẩn danh trên Cổng công khai
         using var publicClient = factory.CreateClient();
-        var lookupRes = await publicClient.GetAsync("/api/public/lookup?customerCode=KH001&periodYear=2026&periodMonth=1");
+        var lookupRes = await publicClient.GetAsync("/api/public/lookup?customerCode=PE01001289&periodYear=2026&periodMonth=11");
         Assert.Equal(HttpStatusCode.OK, lookupRes.StatusCode);
         var lookupJson = await lookupRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
         Assert.Equal(issued.InvoiceNumber, lookupJson.GetProperty("invoiceNumber").GetString());
@@ -230,15 +230,15 @@ public sealed class Stage3ApiAndConcurrencyTests
 
         await hub.StartAsync();
 
-        var customers = await client.GetFromJsonAsync<List<CustomerMeterDto>>("/api/customers?searchText=KH002", JsonOptions);
-        var kh002 = Assert.Single(customers!);
+        var customers = await client.GetFromJsonAsync<List<CustomerMeterDto>>("/api/customers?searchText=PE01001290", JsonOptions);
+        var kh = Assert.Single(customers!);
 
         var saveRes = await client.PostAsJsonAsync("/api/readings/draft", new
         {
-            meterId = kh002.MeterId,
+            meterId = kh.MeterId,
             year = 2026,
-            month = 1,
-            newIndex = kh002.InitialIndex + 45
+            month = 11,
+            newIndex = kh.InitialIndex + 45
         });
         Assert.Equal(HttpStatusCode.OK, saveRes.StatusCode);
 

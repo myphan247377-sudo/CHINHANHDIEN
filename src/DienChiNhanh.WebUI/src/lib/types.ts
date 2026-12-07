@@ -4,6 +4,7 @@ export type TabKey =
   | 'readings'
   | 'tariffs'
   | 'invoices'
+  | 'operations'
   | 'reports'
   | 'admin'
   | 'ai';
@@ -24,11 +25,17 @@ export interface ThemeConfig {
   goldCyanBorder: boolean;
 }
 
-export type UserRole = 'Admin' | 'MeterReader' | 'BillingClerk' | 'Cashier';
+export type UserRole =
+  | 'Admin'
+  | 'MeterReader'
+  | 'BillingClerk'
+  | 'Cashier'
+  | 'BranchDirector'
+  | 'Customer';
 
 export type CustomerType = 'Household' | 'Business';
 
-export type PaymentMethod = 'Cash' | 'BankTransfer' | 'EWallet';
+export type PaymentMethod = 'Cash' | 'BankTransfer' | 'EWallet' | 'AutoDebit';
 
 export interface UserDto {
   id: number;
@@ -555,4 +562,260 @@ export interface AppDownloadUpdateResult {
   willRestart?: boolean;
   selfReplaceScheduled?: boolean;
   message?: string;
+}
+
+// === Stage 5: Electricity bill ProMax ===
+
+export type VoltageLevel = 'Low' | 'Medium' | 'High' | 'ExtraHigh';
+export type ContractStatus = 'Active' | 'SuspendedForDebt' | 'Terminated';
+export type TariffPricingMode = 'Tiered' | 'ThreeTimeSlot' | 'Flat';
+export type ReadingApprovalStatus = 'New' | 'AnomalyWarning' | 'Approved';
+export type InvoiceKind = 'Original' | 'Adjustment' | 'Replacement';
+export type CutoffOrderStatus =
+  | 'Proposed'
+  | 'Approved'
+  | 'Notified24h'
+  | 'Executed'
+  | 'CancelledPaid'
+  | 'Reconnected';
+export type CustomerRequestStatus = 'Open' | 'InProgress' | 'Resolved';
+
+export interface SubstationDto {
+  id: number;
+  code: string;
+  name: string;
+  area: string;
+  capacityKva: number;
+  isActive: boolean;
+}
+
+export interface ReadingRouteDto {
+  id: number;
+  code: string;
+  name: string;
+  substationId: number;
+  substationCode: string;
+  assignedReaderUsername: string;
+  standardReadingDay: number;
+  isActive: boolean;
+}
+
+export interface TariffGroupDto {
+  id: number;
+  code: string;
+  name: string;
+  pricingMode: TariffPricingMode;
+  legacyCustomerType: CustomerType;
+}
+
+export interface CatalogOverviewDto {
+  substations: SubstationDto[];
+  routes: ReadingRouteDto[];
+  tariffGroups: TariffGroupDto[];
+}
+
+export interface ContractPurposeDto {
+  tariffGroupId: number;
+  tariffGroupCode: string;
+  tariffGroupName: string;
+  pricingMode: TariffPricingMode;
+  percentage: number;
+}
+
+export interface ContractDto {
+  id: number;
+  customerId: number;
+  customerCode: string;
+  customerName: string;
+  contractNumber: string;
+  readingRouteId?: number | null;
+  readingRouteCode?: string | null;
+  householdCount: number;
+  voltageLevel: VoltageLevel;
+  status: ContractStatus;
+  signedDate: string;
+  serviceAddress: string;
+  purposes: ContractPurposeDto[];
+  activeMeterCount: number;
+}
+
+export interface ExpiringMeterDto {
+  meterId: number;
+  serialNumber: string;
+  customerCode: string;
+  customerName: string;
+  calibrationDueDate: string;
+  daysRemaining: number;
+}
+
+export interface AnomalyReadingDto {
+  readingId: number;
+  meterId: number;
+  customerCode: string;
+  customerName: string;
+  meterSerialNumber: string;
+  year: number;
+  month: number;
+  oldIndex: number;
+  newIndex: number;
+  consumptionKwh: number;
+  deviationPercent?: number | null;
+  anomalyReason: string;
+  photoUrl: string;
+  approvalStatus: ReadingApprovalStatus;
+  openTicketId?: number | null;
+}
+
+export interface BatchReadingSyncResult {
+  savedCount: number;
+  anomalyCount: number;
+  skippedCount: number;
+  readingIds: number[];
+  errors: string[];
+}
+
+export interface InspectionTicketDto {
+  id: number;
+  meterReadingId: number;
+  ticketCode: string;
+  customerCode: string;
+  customerName: string;
+  reason: string;
+  assignedTo: string;
+  fieldFindings: string;
+  confirmedIndex?: number | null;
+  evidencePhotoUrl: string;
+  status: string;
+  createdAt: string;
+  resolvedAt?: string | null;
+  resolvedBy: string;
+}
+
+export interface DraftBillingResultDto {
+  createdCount: number;
+  skippedCount: number;
+  totalDraftVnd: number;
+  invoiceIds: number[];
+  warnings: string[];
+}
+
+export interface PublishEInvoicesResultDto {
+  publishedCount: number;
+  pendingTaxCodeCount: number;
+  totalPublishedVnd: number;
+  taxCodes: string[];
+  errors: string[];
+}
+
+export interface CreateVietQrResponse {
+  invoiceId: number;
+  invoiceNumber: string;
+  customerCode: string;
+  amountVnd: number;
+  bankReferenceCode: string;
+  transferContent: string;
+  qrPayload: string;
+}
+
+export interface WebhookProcessResult {
+  statusCode: number;
+  status: string;
+  message: string;
+  invoiceId: number;
+  paymentId?: number | null;
+  autoReconnectTriggered: boolean;
+}
+
+export interface ReconciliationItemDto {
+  bankReferenceCode: string;
+  invoiceNumber: string;
+  statementAmountVnd: number;
+  systemAmountVnd?: number | null;
+  matchStatus: string;
+}
+
+export interface ReconciliationResultDto {
+  matchedCount: number;
+  mismatchCount: number;
+  unmatchedCount: number;
+  items: ReconciliationItemDto[];
+}
+
+export interface OverdueScanResultDto {
+  markedOverdueCount: number;
+  reminder1SentCount: number;
+  reminder2SentCount: number;
+}
+
+export interface CutoffOrderDto {
+  id: number;
+  invoiceId: number;
+  invoiceNumber: string;
+  contractId?: number | null;
+  customerCode: string;
+  customerName: string;
+  orderCode: string;
+  orderType: string;
+  status: CutoffOrderStatus;
+  proposedBy: string;
+  approvedBy: string;
+  approvedAt?: string | null;
+  executedBy: string;
+  executedAt?: string | null;
+  sealCode: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface ExecuteCutoffResultDto {
+  cutoffOrderId: number;
+  finalStatus: CutoffOrderStatus;
+  cancelledDueToPayment: boolean;
+  message: string;
+}
+
+export interface DebtAgingBucketDto {
+  bucketLabel: string;
+  invoiceCount: number;
+  totalVnd: number;
+}
+
+export interface VatAndDebtAgingReportDto {
+  year: number;
+  month: number;
+  totalKwh: number;
+  totalSubtotalVnd: number;
+  totalVatVnd: number;
+  totalReceivableVnd: number;
+  totalCollectedVnd: number;
+  totalRemainingVnd: number;
+  agingBuckets: DebtAgingBucketDto[];
+}
+
+export interface NotificationLogDto {
+  id: number;
+  customerId: number;
+  invoiceId?: number | null;
+  channel: string;
+  notificationType: string;
+  recipient: string;
+  title: string;
+  content: string;
+  status: string;
+  sentAt: string;
+}
+
+export interface CustomerRequestDto {
+  id: number;
+  customerId?: number | null;
+  requestCode: string;
+  requestType: string;
+  applicantName: string;
+  phone: string;
+  address: string;
+  description: string;
+  status: CustomerRequestStatus;
+  responseNote: string;
+  createdAt: string;
+  resolvedAt?: string | null;
 }

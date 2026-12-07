@@ -1,221 +1,175 @@
-# Đặc tả Phân tích Nghiệp vụ – Hệ thống Điện Chi Nhánh (MVP)
+# Đặc tả Phân tích Nghiệp vụ – Hệ thống Electricity bill ProMax (`DienChiNhanh`)
 
-## 1. Bối cảnh và Tuyên bố giả định mô phỏng
-
-Hệ thống **Điện Chi Nhánh** được xây dựng phục vụ đồ án môn học: *“Tìm hiểu và đặt bài toán: Bài toán tính tiền điện tại một chi nhánh điện. Phân tích, thiết kế và xây dựng phần mềm để thực hiện bài toán đó.”*
-
-> [!IMPORTANT]
-> **Tuyên bố trung thực nguồn dữ liệu:** Nhóm **không** thực hiện phỏng vấn thực tế tại chi nhánh điện lực. Toàn bộ quy trình nghiệp vụ rút gọn, bộ dữ liệu khách hàng mẫu (`KH001`, `KH002`, `KH003`) và bảng giá bậc thang (`2.000 / 2.500 / 3.000 đ/kWh`, thuế mô phỏng `10%`) đều là **dữ liệu mô phỏng phục vụ đồ án**, được gắn nhãn `"Giá minh họa dùng cho đồ án"` và bản in hiển thị `"PHIẾU TIỀN ĐIỆN MÔ PHỎNG"`.
-
-### Phạm vi MVP
-- **Mô hình vận hành:** Ứng dụng Windows desktop chạy trên **1 máy đơn**, do **1 nhân viên** vận hành tại chi nhánh tại mỗi thời điểm, không yêu cầu đăng nhập/phân quyền tài khoản trong MVP.
-- **Đối tượng khách hàng:** Hộ sinh hoạt có **1 công tơ đang hoạt động**, áp dụng **định mức chuẩn**, **hệ số nhân = 1**, chỉ số công tơ và lượng tiêu thụ là **số nguyên kWh**.
-- **Đơn vị & làm tròn:**
-  - Sản lượng điện (`kWh`): số nguyên không âm (`int`).
-  - Tiền tệ (`VND`): số nguyên (`long` trong C# / `INTEGER` trong SQLite), tính toán trung gian bằng `decimal`.
-  - Thuế suất: lưu theo **điểm cơ bản (basis points)**, ví dụ `10% = 1000 / 10000`.
-  - Tính thuế **một lần duy nhất trên tổng tiền trước thuế**, làm tròn đến đồng theo quy tắc `MidpointRounding.AwayFromZero` (`0,5` làm tròn lên `1`).
-- **Biểu giá theo kỳ:** Trong MVP, mỗi kỳ hóa đơn áp dụng **một phiên bản biểu giá** duy nhất là phiên bản gần nhất có `EffectiveFrom <= ngày đầu kỳ (01/MM/yyyy)`.
-
-### Ngoài phạm vi MVP
-- Đổi công tơ giữa kỳ hoặc một hộ có nhiều công tơ hoạt động song song.
-- Công tơ quay vòng chỉ số (tràn đồng hồ) hoặc chỉ số thập phân.
-- Biểu giá điện theo khung giờ cao điểm / bình thường / thấp điểm (3 giá).
-- Thu tiền từng phần, nợ gối đầu nhiều lần trả cho cùng một hóa đơn.
-- Tích hợp cổng thanh toán trực tuyến hoặc phát hành hóa đơn điện tử có chữ ký số pháp lý.
+**Đề tài:** *“Tìm hiểu và đặt bài toán: Bài toán tính tiền điện tại một chi nhánh điện. Phân tích, thiết kế và xây dựng phần mềm để thực hiện bài toán đó.”*  
+**Nhóm thực hiện:** Nhóm 1 – Lớp `D 12.48.02` – Viện CNTT, Trường ĐH Tài chính – Ngân hàng Hà Nội (FBU) – Học phần `DCT023602` – GVHD: Vũ Bá Anh.
 
 ---
 
-## 2. Tác nhân nghiệp vụ (Business Actors)
+## 1. Bối cảnh, Cơ sở pháp lý & Phạm vi hệ thống
 
-Mặc dù MVP triển khai cho 1 người vận hành trên 1 máy, về mặt nghiệp vụ hệ thống phân tách rõ 3 vai trò thực hiện quy trình khép kín tại chi nhánh:
+### 1.1. Bối cảnh chi nhánh điện lực
+Tại Việt Nam, chi nhánh điện lực cấp quận/huyện là đơn vị trực tiếp ký Hợp đồng mua bán điện (HĐMBĐ), quản lý công tơ, ghi chỉ số, tính tiền điện, phát hành Hóa đơn điện tử (HĐĐT), thu tiền – đối soát công nợ và chăm sóc khách hàng. Mô hình tham chiếu trong báo cáo quản lý khoảng **42.680 khách hàng** (~82% sinh hoạt, 11% kinh doanh – dịch vụ, 4% sản xuất, 3% hành chính sự nghiệp – HCSN) trên 180–250 Trạm biến áp (TBA), kết hợp đồng bộ đo xa AMR/AMI và ghi chỉ số hiện trường.
 
-| Tác nhân | Trách nhiệm trong bài toán chi nhánh điện | Chức năng sử dụng |
-|---|---|---|
-| **Nhân viên ghi điện** | Quản lý hồ sơ hộ, công tơ; mở kỳ; nhập chỉ số công tơ hàng tháng; kiểm tra chênh lệch và lưu nháp. | Khách hàng & công tơ, Ghi điện |
-| **Nhân viên lập hóa đơn** | Quản lý phiên bản biểu giá bậc thang; xem trước hóa đơn từng bậc; xác nhận phát hành hóa đơn chính thức; in phiếu. | Biểu giá, Hóa đơn & thu tiền |
-| **Thu ngân** | Xác nhận thu đủ số tiền của từng phiếu; kiểm tra hóa đơn đã thu/chưa thu; đối chiếu báo cáo doanh thu & công nợ cuối kỳ. | Hóa đơn & thu tiền, Báo cáo |
+### 1.2. Cơ sở pháp lý áp dụng (Cập nhật tháng 12/2026)
+- **Luật Điện lực số `61/2024/QH15`** (hiệu lực `01/02/2025`): khung pháp lý HĐMBĐ, giá điện, đo đếm và điều kiện ngừng/tái lập cấp điện.
+- **Quyết định `2892/QĐ-BCT`** (`31/10/2026`, hiệu lực `01/11/2026`): giá bán lẻ điện bình quân `2.159,9037 đ/kWh` (chưa VAT), cải tiến biểu giá điện sinh hoạt từ **6 bậc xuống còn 5 bậc** và cập nhật bảng giá Sản xuất, Kinh doanh (Lưu trú du lịch, Trạm sạc xe điện, KD khác), HCSN.
+- **Quyết định `1279/QĐ-BCT`** (`09/05/2025`): biểu giá sinh hoạt **6 bậc cũ** dùng cho dữ liệu lịch sử và xử lý **tách kỳ đổi giá giữa tháng**.
+- **Quyết định `963/QĐ-BCT`**: chuẩn hóa **03 khung giờ** (Bình thường `BT`, Cao điểm `CĐ`, Thấp điểm `TĐ`) cho điện ngoài sinh hoạt.
+- **Nghị quyết `204/2025/QH15` & Nghị định `174/2025/NĐ-CP`**: giảm 2% thuế GTGT (VAT) từ `10%` xuống **`8%`** đến hết `31/12/2026` (hỗ trợ cấu hình động về `10%` từ `01/01/2027`).
+- **Nghị định `123/2020/NĐ-CP` & Thông tư `78/2021/TT-BTC`**: phát hành HĐĐT định dạng XML, chữ ký số và mã xác thực Cơ quan Thuế (CQT).
 
----
-
-## 3. Dữ liệu đầu vào và đầu ra
-
-### Dữ liệu đầu vào
-- **Hồ sơ khách hàng & công tơ:** Mã khách hàng (duy nhất), họ tên, địa chỉ; số sê-ri công tơ (duy nhất), tháng/năm bắt đầu sử dụng, chỉ số ban đầu (`kWh >= 0`).
-- **Phiên bản biểu giá:** Ngày hiệu lực (ngày `01` đầu tháng), nhãn nguồn (vd: `"Giá minh họa dùng cho đồ án"`), thuế suất (basis points), danh sách bậc (`TierOrder`, `UpperBoundKwh` tăng dần nghiêm ngặt ở các bậc đầu và `null` ở bậc cuối, `UnitPriceVnd >= 0`).
-- **Chỉ số kỳ:** Kỳ (`Tháng/Năm`), công tơ, chỉ số mới (`kWh >= chỉ số cũ`).
-- **Xác nhận thu tiền:** Hóa đơn cần thu, ngày/giờ thu (`PaidAt`).
-
-### Dữ liệu đầu ra
-- **Bản ghi chỉ số (`Draft` / `Issued`):** Chỉ số cũ, chỉ số mới, sản lượng tiêu thụ (`kWh`).
-- **Phiếu/Hóa đơn mô phỏng đã chốt (Snapshot):** Số phiếu duy nhất (`HD-YYYYMM-XXXX`), thông tin khách hàng/địa chỉ/sê-ri tại thời điểm phát hành, chỉ số cũ–mới, chi tiết từng dòng bậc giá (`kWh × đơn giá = thành tiền`), tiền trước thuế, thuế suất, tiền thuế, tổng thanh toán (`VND`).
-- **Bản ghi thu tiền:** Số tiền đã thu (bằng `TotalVnd`), ngày thu.
-- **Báo cáo đối chiếu theo kỳ:** Tổng kWh, tổng phải thu, tổng đã thu, tổng còn nợ (`= phải thu − đã thu`), bộ lọc trạng thái (Tất cả / Đã thu / Chưa thu), danh sách hóa đơn chi tiết.
-- **Bản in A4 / PDF:** Tài liệu `FlowDocument` hiển thị qua hộp thoại xem trước và `PrintDialog` của Windows.
+### 1.3. Phạm vi & Tuyên bố mô phỏng
+- **Trong phạm vi (In-scope):** Toàn bộ 7 phân hệ nghiệp vụ bán lẻ điện cấp chi nhánh (`P1`–`P7`): Quản lý KH & HĐMBĐ, Công tơ & Ghi/Phúc tra chỉ số, Biểu giá động & Tính tiền – Phát hành HĐĐT, Thu tiền – VietQR – Công nợ – Cắt/Đóng điện, CSKH & Thông báo đa kênh, Báo cáo KPI & Thuế, Quản trị RBAC & Audit Log; kết hợp Trợ lý AI Insights và OCR ảnh công tơ.
+- **Ngoài phạm vi (Out-of-scope):** Điều độ lưới điện SCADA, thị trường phát điện cạnh tranh, hạch toán lương và vật tư xây lắp.
+- > [!IMPORTANT]
+  > **Tuyên bố mô phỏng (Sandbox/Mock):** Trong phạm vi đồ án, 04 hệ thống ngoài (`E7` Đo xa AMR/AMI, `E8` Cổng HĐĐT Tổng cục Thuế & HSM, `E9` Ngân hàng/VietQR/SFTP, `E10` Zalo OA/SMS/Email) được triển khai qua giao diện API chuẩn và **môi trường giả lập (Sandbox/Mock)** nội bộ, không đấu nối dữ liệu sản xuất thật của EVN hay Tổng cục Thuế.
 
 ---
 
-## 4. Bảng yêu cầu chức năng & Truy vết dữ liệu – Nghiệm thu
+## 2. Cơ cấu tổ chức, Tác nhân & Ma trận Phân quyền (RBAC)
 
-| Mã | Yêu cầu chức năng | Thực thể lưu trữ | Ca nghiệm thu tương ứng |
+### 2.1. Danh sách 10 tác nhân
+| Mã | Tác nhân (Actor) | Phân loại | Vai trò & tương tác chính |
 |---|---|---|---|
-| `FR-01` | Thêm, sửa, tìm kiếm hộ (theo mã, tên, sê-ri công tơ) | `Customer`, `Meter` | Tạo/tìm `KH001`, chặn trùng mã/sê-ri |
-| `FR-02` | Ngừng sử dụng hộ/công tơ thay cho xóa khi đã có lịch sử | `Customer.IsActive`, `Meter.IsActive` | Ngừng sử dụng công tơ đã có chỉ số/hóa đơn |
-| `FR-03` | Quản lý phiên bản biểu giá theo ngày đầu tháng, chặn trùng ngày | `TariffVersion`, `TariffTier` | Seed `01/01/2026`, thêm biểu giá `01/02/2026`, chặn trùng `01/01/2026` |
-| `FR-04` | Khóa sửa phiên bản biểu giá đã được dùng phát hành hóa đơn | `Invoice.TariffVersionId` | Thử sửa biểu `01/01/2026` sau khi phát hành `KH001` → bị từ chối |
-| `FR-05` | Xác định chỉ số cũ: kỳ đầu từ `InitialIndex`, kỳ sau từ kỳ liền trước đã phát hành | `Meter`, `MeterReading`, `BillingPeriod` | `KH001` kỳ `01/2026` cũ `1.250`; kỳ `02/2026` cũ `1.375`; thiếu `01/2026` → báo chính xác kỳ `01/2026` |
-| `FR-06` | Lưu nháp chỉ số (1 bản ghi/công tơ/kỳ), kiểm tra `mới >= cũ`, cho sửa nháp, cấm sửa khi đã phát hành | `MeterReading` (`Status = Draft/Issued`) | Nhập `1.200 < 1.250` báo lỗi; nhập `1.250 == 1.250` (0 kWh) hợp lệ; sửa sau phát hành bị chặn |
-| `FR-07` | Chọn biểu giá gần nhất `EffectiveFrom <= đầu kỳ`; thiếu giá giữ nháp & báo lý do | `TariffVersion` | Ghi chỉ số kỳ `12/2025` (trước `01/01/2026`) → giữ nháp, báo chưa có biểu giá hiệu lực |
-| `FR-08` | Xem trước hóa đơn chi tiết theo bậc dùng chung 1 hàm thuần với phát hành | `TariffCalculator` (Core) | Đối chiếu đủ 9 mốc bảng chuẩn (0..125 kWh) và ca `KH001` = 330.000 đ |
-| `FR-09` | Phát hành hóa đơn trong 1 transaction: lưu snapshot + khóa chỉ số, chống nhấn đôi/phát hành trùng | `Invoice`, `InvoiceLine`, `MeterReading` | Phát hành `KH001`, nhấn 2 lần chỉ tạo 1 hóa đơn; đổi tên `KH001` sau phát hành → hóa đơn giữ tên cũ |
-| `FR-10` | Thu toàn bộ đúng `TotalVnd`, tối đa 1 lần thu/hóa đơn, trạng thái dựa vào bản ghi thu (kể cả 0 đ) | `Payment` | Thu `330.000 đ` cho `KH001`; thu trùng bị chặn; thu hóa đơn `0 đ` chuyển sang Đã thu |
-| `FR-11` | Báo cáo theo kỳ: Tổng kWh, Phải thu, Đã thu, Còn nợ, lọc trạng thái | `Invoice`, `Payment` | Kỳ có `KH001` (đã thu 330.000) & `KH002` (chưa thu 110.000) → Phải thu 440.000, Đã thu 330.000, Nợ 110.000 |
-| `FR-12` | Xem trước và in phiếu tiền điện mô phỏng khổ A4 qua `PrintDialog` | `Invoice`, `InvoiceLine` | Xem trước bản in A4 có `"Phiếu tiền điện mô phỏng"`, in PDF nếu chọn máy in PDF Windows |
+| `E1` | **Khách hàng** (`Customer`) | Người dùng ngoài | Đăng ký cấp điện, khiếu nại, tra cứu chỉ số/HĐĐT (PDF/XML), thanh toán VietQR, ước tính giá. |
+| `E2` | **NV Ghi chỉ số / Đo đếm** (`MeterReader`) | Nội bộ | Nhận lịch ghi theo tuyến TBA, ghi chỉ số & ảnh OCR, thay công tơ, cập nhật phúc tra & lệnh cắt/đóng điện. |
+| `E3` | **NV Kinh doanh / Giao dịch** (`BillingClerk`) | Nội bộ | Quản lý KH & HĐMBĐ, áp mục đích `%` & số hộ, phúc tra & duyệt chỉ số, chạy tính tiền, phát hành HĐĐT, xử lý khiếu nại. |
+| `E4` | **NV Thu ngân / Kế toán** (`Cashier`) | Nội bộ | Thu tiền tại quầy, đối soát sao kê ngân hàng, nhắc nợ quá hạn, đề xuất lệnh ngừng cấp điện, báo cáo doanh thu/thuế. |
+| `E5` | **Giám đốc Chi nhánh** (`BranchDirector`) | Lãnh đạo | Xem Dashboard KPI, phê duyệt biểu giá kích hoạt, duyệt điều chỉnh/hủy HĐĐT, duyệt lệnh ngừng cấp điện, xem Audit Log. |
+| `E6` | **Quản trị viên** (`Admin`) | Kỹ thuật | Quản lý tài khoản, phân quyền RBAC, khai báo phiên bản biểu giá & VAT, tra cứu Audit Log, sao lưu/cấu hình DB. |
+| `E7` | **Hệ thống đo xa AMR/AMI** | Hệ thống ngoài (Mock) | Đẩy tự động chỉ số chốt cuối kỳ (tổng hoặc 3 khung giờ BT/CĐ/TĐ) qua API. |
+| `E8` | **Cổng HĐĐT Cơ quan Thuế** | Hệ thống ngoài (Mock) | Tiếp nhận XML hóa đơn đã ký số NĐ 123 và trả mã xác thực CQT 32 ký tự (hoặc lỗi/timeout để Retry). |
+| `E9` | **Ngân hàng / Cổng VietQR** | Hệ thống ngoài (Mock) | Sinh VietQR động, gửi Webhook có chữ ký `HMAC-SHA256` gạch nợ tức thì và cung cấp tệp sao kê đối soát. |
+| `E10` | **Zalo OA / SMS / Email** | Hệ thống ngoài (Mock) | Phát hành thông báo tiền điện, biên nhận, nhắc nợ, cảnh báo ngừng cấp điện và lưu trạng thái gửi. |
+
+### 2.2. Ma trận phân quyền RBAC (Bảng 3.2 báo cáo)
+Ký hiệu: `C` Tạo · `R` Xem · `U` Sửa · `D` Xóa mềm · `A` Phê duyệt/Phát hành · `E` Xuất tệp · `*` Dữ liệu cá nhân/hiện trường · `—` Không có quyền.
+
+| Nhóm chức năng | `Customer` (`E1`) | `MeterReader` (`E2`) | `BillingClerk` (`E3`) | `Cashier` (`E4`) | `BranchDirector` (`E5`) | `Admin` (`E6`) |
+|---|---|---|---|---|---|---|
+| Hồ sơ KH & HĐMBĐ | `R* / C* (ĐK)` | `R (tuyến)` | `C, R, U, D` | `R` | `R, A, E` | `R` |
+| Danh mục công tơ & Treo tháo | `R*` | `C, R, U` | `R, A` | `—` | `R` | `C, R, U` |
+| Ghi chỉ số công tơ cuối kỳ | `R*` | `C, R, U*` | `R` | `—` | `R` | `R` |
+| Phúc tra & Chốt khóa sổ chỉ số | `—` | `R, U (PT)` | `C, R, U, A` | `—` | `R, A` | `R` |
+| Cấu hình biểu giá & VAT | `R` | `R` | `R` | `R` | `R, A` | `C, R, U` |
+| Tính tiền & Phát hành HĐĐT | `R*, E*` | `—` | `C, R, A, E` | `R, E` | `R, A, E` | `R` |
+| Điều chỉnh / Hủy HĐĐT, Truy thu | `R*` | `—` | `C, R` | `R` | `R, A` | `—` |
+| Thu tiền, Gạch nợ & Đối soát | `C* (Online)` | `—` | `R` | `C, R, U, E` | `R, E` | `—` |
+| Nhắc nợ & Lệnh ngừng/cấp lại | `R*` | `R, U (KQ)` | `R` | `C, R` | `R, A` | `—` |
+| Khiếu nại & Thông báo CSKH | `C*, R*` | `—` | `R, U` | `R` | `R, E` | `R` |
+| Báo cáo doanh thu, sản lượng, KPI | `—` | `—` | `R, E` | `R, E` | `R, E` | `—` |
+| Tài khoản, RBAC & Audit Log | `U* (MK)` | `U* (MK)` | `U* (MK)` | `U* (MK)` | `R (Log)` | `C, R, U, D` |
 
 ---
 
-## 5. Đặc tả Use Case chi tiết
+## 3. Phát biểu bài toán I–P–O, 5 Tình huống đặc biệt & Quy trình 13 bước
 
-### UC-01: Quản lý khách hàng & công tơ
-- **Tác nhân:** Nhân viên ghi điện.
-- **Tiền điều kiện:** Ứng dụng đã khởi tạo CSDL SQLite.
-- **Đầu vào:** Mã khách hàng, họ tên, địa chỉ, số sê-ri công tơ, tháng/năm bắt đầu, chỉ số ban đầu (`>= 0`).
-- **Luồng chính:**
-  1. Nhân viên mở màn hình **Khách hàng & công tơ**, nhập từ khóa tìm kiếm (mã, tên hoặc sê-ri) để tra cứu nhanh.
-  2. Khi thêm mới: nhập thông tin hộ + công tơ và nhấn **Lưu**.
-  3. Hệ thống chuẩn hóa mã/sê-ri, kiểm tra hợp lệ và tính duy nhất, lưu `Customer` và `Meter` vào SQLite.
-  4. Khi cần ngừng cấp/ngừng dùng công tơ đã có lịch sử: nhấn **Ngừng sử dụng** → cập nhật `IsActive = false` thay vì xóa bản ghi.
-- **Thay đổi trạng thái:** Tạo/cập nhật bản ghi `Customer`, `Meter`.
-- **Đầu ra:** Danh sách hộ/công tơ cập nhật ngay, thông báo thành công bằng tiếng Việt.
-- **Luồng ngoại lệ:**
-  - Trùng `Customer.Code` hoặc `Meter.SerialNumber` → từ chối lưu, nêu rõ trường bị trùng.
-  - Công tơ đã có `MeterReading` mà sửa `InitialIndex` hoặc `StartYear/StartMonth` → từ chối lưu và thông báo lý do bảo toàn lịch sử.
+### 3.1. Mô hình Đầu vào – Xử lý – Đầu ra – Ràng buộc
+- **Đầu vào (Input):** Hồ sơ KH (`PE0100xxxx`, CCCD/MST, SĐT, Email), HĐMBĐ (số hộ $N_{\text{hộ}} \ge 1$, cấp điện áp, tỷ lệ `%` đa mục đích), hạ tầng TBA/tuyến/công tơ (Serial, 1P/3P, `HSN`, số chữ số mặt `k`, AMR/AMI, hạn kiểm định, niêm chì), chỉ số đầu–cuối kỳ (tổng KT hoặc BT/CĐ/TĐ) + ảnh chụp, biên bản thay công tơ, phiên bản biểu giá & VAT, biên bản truy thu/thoái hoàn, dữ liệu thu quầy & Webhook/sao kê ngân hàng.
+- **Xử lý (Process):** Kiểm tra quay vòng $10^k$, gộp đoạn đổi công tơ, nhân `HSN`, cảnh báo `±30%` / `SL=0` / giảm và phúc tra; tách kỳ đổi giá & nội suy Pro-rata; phân bổ đa mục đích `%`; tính tiền 5 bậc / 3 khung giờ / giá phẳng; cộng truy thu/trừ thoái hoàn + VAT làm tròn đồng; ký số XML NĐ 123 & cấp mã CQT; gửi thông báo đa kênh; gạch nợ VietQR/quầy + đối soát; nhắc nợ & lệnh ngừng/tái lập điện.
+- **Đầu ra (Output):** HĐĐT (XML + PDF có mã CQT, chữ ký số, VietQR), thông báo tiền điện/nhắc nợ/cắt điện/tái lập, phiếu phúc tra, biên bản đối soát, Audit Log bất biến, báo cáo KPI – sản lượng – doanh thu – thuế GTGT – tuổi nợ.
+- **Ràng buộc (Constraints):** Sai số tính tiền `= 0 đ` (`decimal` 128-bit, cấm `float`/`double`); Audit Log INSERT-only; hiệu năng đáp ứng lô lớn và chống SQLi/XSS/Brute-force.
 
-### UC-02: Quản lý phiên bản biểu giá bậc thang
-- **Tác nhân:** Nhân viên lập hóa đơn.
-- **Tiền điều kiện:** Không có.
-- **Đầu vào:** Ngày hiệu lực (`01/MM/yyyy`), nhãn nguồn, thuế suất (%), danh sách bậc (`Cận trên`, `Đơn giá`).
-- **Luồng chính:**
-  1. Nhân viên xem danh sách phiên bản giá (hiển thị trạng thái *Đã khóa do đã dùng* hoặc *Có thể sửa*).
-  2. Chọn **Tạo phiên bản mới**, nhập ngày hiệu lực (đầu tháng), nhãn nguồn, thuế suất và các bậc (bậc cuối để trống cận trên = không giới hạn).
-  3. Hệ thống gọi `TariffCalculator.ValidateTariff(...)` kiểm tra cận tăng dần nghiêm ngặt, bậc cuối mở, đơn giá `>= 0`.
-  4. Lưu `TariffVersion` và các `TariffTier` vào SQLite.
-- **Thay đổi trạng thái:** Tạo mới (hoặc sửa nếu chưa dùng) `TariffVersion` + `TariffTier`.
-- **Đầu ra:** Phiên bản giá mới sẵn sàng cho các kỳ có đầu kỳ `>= EffectiveFrom`.
-- **Luồng ngoại lệ:**
-  - Ngày hiệu lực không phải ngày 01 đầu tháng hoặc trùng với phiên bản đã có → từ chối lưu, nêu rõ trường Ngày hiệu lực.
-  - Sửa/xóa phiên bản đã có hóa đơn tham chiếu → chặn thao tác, yêu cầu tạo phiên bản mới cho kỳ sau.
+### 3.2. Năm (05) tình huống nghiệp vụ đặc biệt thực tế
+1. **Công tơ quay vòng (`Rollover`):** Khi `CS_moi < CS_cu` do tràn mặt `k` chữ số: `SL = ((10^k - CS_cu) + CS_moi) * HSN`.
+2. **Thay thế công tơ giữa kỳ:** Chốt chỉ số công tơ cũ, gán công tơ mới và cộng gộp `SL_tong = SL_cu + SL_moi` trong cùng kỳ hóa đơn.
+3. **Nhiều hộ dùng chung 01 công tơ:** Định mức mỗi bậc sinh hoạt nhân với `SoHoDungChung` ($N_{\text{hộ}} \ge 1$).
+4. **Kỳ lẻ hoặc đổi biểu giá giữa kỳ (`Pro-rata`):** Tách sản lượng theo số ngày hiệu lực và nội suy định mức từng bậc: `Q_i = round(Q_chuan,i * N_ho * (d_thuc / d_thang))`.
+5. **Một công tơ dùng đa mục đích:** Gán nhiều mục đích trên 1 hợp đồng (ví dụ `60%` Sinh hoạt + `40%` Kinh doanh) với ràng buộc tổng tỷ lệ `= 100%`.
 
-### UC-03: Ghi chỉ số điện theo kỳ
-- **Tác nhân:** Nhân viên ghi điện.
-- **Tiền điều kiện:** Hộ và công tơ đang hoạt động (`IsActive = true`), kỳ ghi `>= tháng bắt đầu công tơ`.
-- **Đầu vào:** Kỳ (`Tháng/Năm`), công tơ, chỉ số mới (`int`).
-- **Luồng chính:**
-  1. Nhân viên chọn kỳ (vd: `01/2026`) và chọn hộ (hoặc tìm `KH001`).
-  2. Hệ thống xác định chỉ số cũ:
-     - Nếu là kỳ bắt đầu công tơ: lấy `Meter.InitialIndex`.
-     - Nếu là kỳ sau: tìm `MeterReading` của kỳ liền trước có `Status == Issued`, lấy `NewIndex`.
-  3. Hệ thống hiển thị chỉ số cũ (chỉ đọc) bên cạnh ô nhập chỉ số mới và tự động tính `ConsumptionKwh = NewIndex - OldIndex`.
-  4. Nhân viên nhập chỉ số mới (vd `1.375`), nhấn `Enter` hoặc nút **Lưu nháp**.
-  5. Hệ thống lưu `MeterReading` với `Status = Draft` (tối đa 1 bản ghi/công tơ/kỳ; nếu đã có bản nháp thì cập nhật).
-- **Thay đổi trạng thái:** Tạo hoặc cập nhật `MeterReading` (`Draft`).
-- **Đầu ra:** Bản nháp chỉ số sẵn sàng cho bước xem trước & phát hành.
-- **Luồng ngoại lệ:**
-  - Thiếu chỉ số đã phát hành của kỳ liền trước (chưa ghi hoặc mới là `Draft`) → không cho nhập/lưu và báo chính xác kỳ cần bổ sung (vd: `"Thiếu chỉ số đã phát hành của kỳ 01/2026"`).
-  - `NewIndex < OldIndex` hoặc không phải số nguyên không âm → báo lỗi ngay tại trường chỉ số mới, không lưu.
-  - Bản ghi đã `Issued` → cấm chỉnh sửa.
-
-### UC-04: Xem trước & Phát hành hóa đơn
-- **Tác nhân:** Nhân viên lập hóa đơn.
-- **Tiền điều kiện:** Đã có `MeterReading` ở trạng thái `Draft` cho công tơ và kỳ.
-- **Đầu vào:** Chọn bản ghi chỉ số cần xem trước/phát hành, xác nhận của nhân viên.
-- **Luồng chính:**
-  1. Nhân viên mở màn hình **Hóa đơn & thu tiền**, chọn kỳ và chọn dòng `Draft` (vd `KH001` kỳ `01/2026`).
-  2. Hệ thống tìm phiên bản biểu giá gần nhất có `EffectiveFrom <= đầu kỳ`, gọi hàm thuần `TariffCalculator.Calculate(consumptionKwh, tariffSpec)` hiển thị bảng xem trước từng bậc (`kWh × đơn giá`), tiền trước thuế, thuế, tổng tiền.
-  3. Nhân viên nhấn **Phát hành hóa đơn** và bấm **Xác nhận** trên hộp thoại.
-  4. Hệ thống mở một transaction SQLite duy nhất:
-     - Kiểm tra `MeterReading` vẫn là `Draft` và chưa có `Invoice` cho `(MeterId, BillingPeriodId)`.
-     - Tính lại bằng `TariffCalculator.Calculate(...)` (cùng hàm thuần với bước xem trước).
-     - Sinh số phiếu duy nhất (`HD-202601-0001`).
-     - Lưu `Invoice` (gồm snapshot `CustomerCode`, `CustomerName`, `CustomerAddress`, `MeterSerialNumber`, chỉ số, kỳ, phiên bản giá, nhãn nguồn, tổng tiền) và các `InvoiceLine`.
-     - Đổi `MeterReading.Status = Issued` và gán `IssuedAt`.
-     - Commit transaction.
-- **Thay đổi trạng thái:** `MeterReading`: `Draft` → `Issued`; tạo mới `Invoice` + `InvoiceLine`.
-- **Đầu ra:** Hóa đơn chính thức đã khóa dữ liệu; nút Phát hành bị vô hiệu hóa, mở khóa nút Thu tiền và In A4.
-- **Luồng ngoại lệ:**
-  - Không có biểu giá nào có `EffectiveFrom <= đầu kỳ` → giữ nguyên `Draft`, không cho phát hành và nêu rõ lý do `"Chưa có biểu giá hiệu lực cho kỳ MM/yyyy"`.
-  - Nhấn đúp hoặc phát hành trùng → nút bị khóa khi `IsBusy`; ở tầng DB/service, transaction kiểm tra trùng & unique index `(MeterId, BillingPeriodId)` chặn sinh hóa đơn thứ 2 và rollback nếu có xung đột.
-
-### UC-05: Thu tiền toàn bộ
-- **Tác nhân:** Thu ngân.
-- **Tiền điều kiện:** Hóa đơn đã phát hành (`Invoice` tồn tại) và chưa có bản ghi `Payment`.
-- **Đầu vào:** Chọn hóa đơn, xác nhận thu đủ `Invoice.TotalVnd`.
-- **Luồng chính:**
-  1. Thu ngân chọn hóa đơn chưa thu, nhấn **Thu tiền**.
-  2. Hộp thoại xác nhận hiển thị số phiếu, tên hộ và số tiền thu đủ (vd `330.000 đ`).
-  3. Sau khi xác nhận, hệ thống lưu bản ghi `Payment` (`InvoiceId`, `AmountVnd = Invoice.TotalVnd`, `PaidAt = DateTime.Now`) trong transaction.
-  4. Trạng thái hóa đơn cập nhật thành **Đã thu** (dựa trên sự tồn tại của bản ghi `Payment`, kể cả khi `TotalVnd == 0`).
-- **Thay đổi trạng thái:** Tạo bản ghi `Payment` (quan hệ 1-0..1 với `Invoice`).
-- **Đầu ra:** Hóa đơn chuyển trạng thái **Đã thu**, hiển thị ngày thu.
-- **Luồng ngoại lệ:**
-  - Hóa đơn đã có bản ghi `Payment` (hoặc nhấn trùng) → chặn thao tác, báo `"Hóa đơn này đã được thu tiền trước đó"`.
-
-### UC-06: Báo cáo đối chiếu cuối kỳ & In phiếu A4
-- **Tác nhân:** Thu ngân, Nhân viên lập hóa đơn.
-- **Tiền điều kiện:** Có kỳ hóa đơn cần đối chiếu.
-- **Đầu vào:** Kỳ (`Tháng/Năm`), bộ lọc trạng thái (`Tất cả` / `Đã thu` / `Chưa thu`).
-- **Luồng chính:**
-  1. Người dùng mở màn hình **Báo cáo**, chọn kỳ (vd `01/2026`).
-  2. Hệ thống truy vấn tất cả `Invoice` thuộc kỳ kèm trạng thái `Payment`:
-     - `Tổng kWh` = tổng `ConsumptionKwh`
-     - `Tổng phải thu` = tổng `TotalVnd`
-     - `Tổng đã thu` = tổng `Payment.AmountVnd`
-     - `Còn nợ` = `Tổng phải thu − Tổng đã thu`
-  3. Hiển thị 4 thẻ số liệu và bảng đối chiếu chi tiết theo bộ lọc đã chọn.
-  4. Khi nhấn **Xem & In A4** ở màn hình Hóa đơn hoặc Báo cáo, hệ thống dựng `FlowDocument` khổ A4 từ dữ liệu snapshot (`Invoice` + `InvoiceLine`) và mở cửa sổ xem trước kèm `PrintDialog`.
-- **Luồng ngoại lệ:**
-  - Kỳ chưa có hóa đơn nào → hiển thị trạng thái rỗng rõ ràng và các tổng bằng `0`.
+### 3.3. Quy trình nghiệp vụ khép kín 13 bước (`B1`–`B13`)
+1. **B1:** KH nộp hồ sơ đề nghị cấp điện (trực tuyến hoặc quầy).
+2. **B2:** NV Giao dịch/KD thẩm định, cấp mã `PE...`, lập HĐMBĐ (mục đích `%`, $N_{\text{hộ}}$, cấp điện áp).
+3. **B3:** Đội Đo đếm treo công tơ, kẹp chì, nhập Serial, `HSN`, `k`, hạn kiểm định, chỉ số đầu.
+4. **B4:** Đọc chỉ số cuối kỳ (đồng bộ AMR/AMI hoặc ghi tay + ảnh OCR).
+5. **B5:** Hệ thống tự gắn cờ bất thường (`|Δ%| >= 30%`, `SL = 0`, `CS_moi < CS_cu`) → Phòng KD lập Phiếu phúc tra để Đội Đo đếm kiểm chứng hiện trường.
+6. **B6:** Phòng Kinh doanh phê duyệt chốt khóa sổ chỉ số (`TrangThaiDuyet = 2`).
+7. **B7:** Hệ thống chạy tính tiền nháp (gộp đoạn thay CT, tách kỳ đổi giá, 5 bậc/3 giá, truy thu/thoái hoàn, VAT `8%`).
+8. **B7b:** Sinh XML chuẩn NĐ 123, ký số và gửi Cổng Thuế cấp `MaCQT` (`CHO_CAP_MA` + Retry nếu mất kết nối).
+9. **B8:** Gửi thông báo tiền điện đa kênh (Zalo OA / SMS / Email) kèm VietQR.
+10. **B9:** KH thanh toán trực tuyến VietQR hoặc tiền mặt/POS tại quầy.
+11. **B10:** Gạch nợ tự động qua Webhook `HMAC-SHA256` (Idempotency) và đối soát sao kê cuối ngày.
+12. **B11–B12:** Nhắc nợ tự động (`5` ngày lần 1, `10` ngày lần 2) → quá `15` ngày lập lệnh ngừng cấp điện (Giám đốc duyệt, báo trước 24h, tự hủy nếu KH vừa nộp VietQR) → nộp đủ sinh lệnh tái lập `<= 24h`.
+13. **B13:** Tổng hợp báo cáo sản lượng, doanh thu, thuế GTGT, tuổi nợ & KPI.
 
 ---
 
-## 6. Ca tính tay chuẩn (Ca bảo vệ KH001) và Bảng 9 mốc kiểm thử
+## 4. Yêu cầu Chức năng (`FR-01`–`FR-18`) & Phi chức năng (`NFR-01`–`NFR-08`)
 
-### Giả định công thức tính
-- Biểu giá seed hiệu lực `01/01/2026` (`"Giá minh họa dùng cho đồ án"`):
-  - **Bậc 1:** `0 → 50 kWh` (tối đa `50 kWh`) × `2.000 đ/kWh`
-  - **Bậc 2:** `51 → 100 kWh` (tối đa `50 kWh`) × `2.500 đ/kWh`
-  - **Bậc 3:** `> 100 kWh` (không giới hạn) × `3.000 đ/kWh`
-- **Thuế suất mô phỏng:** `10%` (`1000 / 10000` basis points).
-- **Công thức:**
-  - `Tiền trước thuế = Σ (kWh bậc i × Đơn giá bậc i)`
-  - `Thuế VAT = Round(Tiền trước thuế × 1000 / 10000, 0, AwayFromZero)`
-  - `Tổng cộng = Tiền trước thuế + Thuế VAT`
+### 4.1. Bảy phân hệ & 18 Yêu cầu chức năng
+| Mã FR | Phân hệ | Yêu cầu chức năng | Tiêu chí đáp ứng cốt lõi | Ưu tiên |
+|---|---|---|---|---|
+| `FR-01` | `P1` | Quản lý hồ sơ KH | Thêm, sửa, tìm theo mã `PE...`/CCCD/MST/SĐT; xóa mềm giữ lịch sử | `M` |
+| `FR-02` | `P1` | Quản lý HĐMBĐ | Lập, sang tên, tạm ngừng, thanh lý (kiểm tra hết nợ); gán $N_{\text{hộ}} \ge 1$ | `M` |
+| `FR-03` | `P1` | Áp tỷ lệ đa mục đích | Gán `1..N` nhóm giá trên 1 HĐ; chặn lưu nếu tổng tỷ lệ `≠ 100%` | `M` |
+| `FR-04` | `P2` | Quản lý công tơ & kiểm định | Serial, 1P/3P, `HSN`, số chữ số `k`, cảnh báo hết hạn kiểm định trước `30` ngày | `M` |
+| `FR-05` | `P2` | Treo tháo & thay CT giữa kỳ | Chốt CS cũ, CS đầu mới, niêm chì, tự gộp đoạn sản lượng kỳ đổi | `M` |
+| `FR-06` | `P2` | Đồng bộ đo xa AMR/AMI | Kéo chỉ số chốt (tổng KT hoặc BT/CĐ/TĐ) qua API mô phỏng | `M` |
+| `FR-07` | `P2` | Ghi chỉ số kèm ảnh OCR | Nhập tay / OCR ảnh mặt công tơ, đồng bộ lô từ thiết bị/CSV | `M` |
+| `FR-08` | `P2` | Cảnh báo bất thường & phúc tra | Gắn cờ `|Δ%| >= 30%`, `SL=0`, `CS_moi < CS_cu`; chặn tính tiền khi chưa duyệt | `M` |
+| `FR-09` | `P3` | Biểu giá động theo phiên bản | Khai báo QĐ BCT (5 bậc/6 bậc/3 giá/cấp điện áp) & VAT theo ngày hiệu lực | `M` |
+| `FR-10` | `P3` | Tính tiền & ngoại lệ | Quay vòng $10^k$, đa hộ, Pro-rata, tách kỳ đổi giá, truy thu/thoái hoàn | `M` |
+| `FR-11` | `P3` | Ký số & phát hành HĐĐT | XML NĐ 123, ký số mô phỏng, lấy `MaCQT`, PDF, `CHO_CAP_MA` + Retry | `M` |
+| `FR-12` | `P3` | Điều chỉnh / thay thế HĐĐT | Lập HĐ điều chỉnh tăng/giảm hoặc thay thế giữ nguyên vết HĐ gốc | `S` |
+| `FR-13` | `P4` | Thu quầy & VietQR Webhook | Thu quầy/POS; sinh VietQR động; Webhook `HMAC-SHA256` chống trùng `409` | `M` |
+| `FR-14` | `P4` | Đối soát sao kê cuối ngày | Nhập tệp sao kê CSV/SFTP, tự khớp giao dịch và liệt kê chênh lệch | `S` |
+| `FR-15` | `P4` | Nhắc nợ & lệnh cắt/đóng điện | Nhắc 5/10 ngày; đề xuất & duyệt cắt `>15` ngày; hủy cắt nếu đã nộp; tái lập `<=24h` | `M` |
+| `FR-16` | `P5` | Thông báo đa kênh & Portal | Log Zalo OA/SMS/Email; `/portal` xem HĐĐT, biểu đồ 6–12T, VietQR, ước tính giá | `S` |
+| `FR-17` | `P6` | Báo cáo quản trị & xuất tệp | Dashboard KPI 12 tháng, báo cáo sản lượng, doanh thu, VAT, tuổi nợ (Excel/PDF) | `M` |
+| `FR-18` | `P7` | RBAC 6 vai trò & Audit Log | Khóa sai MK 5 lần (15p), JWT/Refresh Token, Audit Log bất biến trước–sau | `M` |
 
-### Diễn giải tính tay ca bảo vệ KH001
-- Khách hàng: `KH001` – Công tơ `CT-2026-0001`
-- Kỳ `01/2026` (kỳ đầu): Chỉ số cũ = `1.250 kWh` (từ `InitialIndex`), Chỉ số mới = `1.375 kWh`
-- Lượng tiêu thụ: `1.375 − 1.250 = 125 kWh`
-- Phân bổ bậc thang:
-  - Bậc 1: `min(125, 50 − 0) = 50 kWh` × `2.000 đ` = `100.000 đ` (còn lại `75 kWh`)
-  - Bậc 2: `min(75, 100 − 50) = 50 kWh` × `2.500 đ` = `125.000 đ` (còn lại `25 kWh`)
-  - Bậc 3: phần dư `25 kWh` × `3.000 đ` = `75.000 đ`
-- **Tổng trước thuế:** `100.000 + 125.000 + 75.000 = 300.000 đ`
-- **Thuế VAT 10%:** `300.000 × 10% = 30.000 đ`
-- **Tổng thanh toán:** `300.000 + 30.000 = 330.000 đ`
-- **Đối chiếu báo cáo tháng 01/2026 (khi chỉ có phiếu KH001):**
-  - *Trước khi thu:* Tổng kWh = `125`, Phải thu = `330.000 đ`, Đã thu = `0 đ`, Còn nợ = `330.000 đ`.
-  - *Sau khi thu:* Tổng kWh = `125`, Phải thu = `330.000 đ`, Đã thu = `330.000 đ`, Còn nợ = `0 đ`.
+### 4.2. Yêu cầu phi chức năng (`NFR-01`–`NFR-08`)
+- **`NFR-01` (Hiệu năng):** Tra cứu hóa đơn `<= 1,5s` (P95); lô lớn tối ưu truy vấn/batch (`50.000` HĐ `<= 10` phút trên hạ tầng chuẩn).
+- **`NFR-02` (Độ chính xác tài chính):** Sai số `= 0 đ`; bắt buộc `DECIMAL` / `decimal` 128-bit, làm tròn `MidpointRounding.AwayFromZero`.
+- **`NFR-03` (Bảo mật):** HTTPS/TLS, băm mật khẩu mạnh (PBKDF2-SHA256 / BCrypt), khóa 15 phút khi sai 5 lần (`HTTP 423`), JWT + RBAC, Webhook `HMAC-SHA256`, phòng chống SQLi/XSS/CSRF.
+- **`NFR-04`–`NFR-05` (Sẵn sàng & Sao lưu):** Hỗ trợ sao lưu/khôi phục SQL Server, phục vụ cổng `/portal` 24/7.
+- **`NFR-06` (Truy vết):** Audit Log INSERT-only lưu `DuLieuCu`/`DuLieuMoi` JSON.
+- **`NFR-07`–`NFR-08` (Mở rộng & Sử dụng):** Triển khai linh hoạt (Desktop `DirectSql`/`ApiServer` + Docker tùy chọn), giao diện tiếng Việt Responsive, thao tác bàn phím nhanh.
 
-### Bảng 9 mốc kiểm thử chuẩn
+---
 
-| kWh | Bậc 1 (×2.000) | Bậc 2 (×2.500) | Bậc 3 (×3.000) | Trước thuế (đ) | Thuế 10% (đ) | Tổng VND |
-|---:|---:|---:|---:|---:|---:|---:|
-| 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 1 | 1 | 0 | 0 | 2.000 | 200 | 2.200 |
-| 49 | 49 | 0 | 0 | 98.000 | 9.800 | 107.800 |
-| 50 | 50 | 0 | 0 | 100.000 | 10.000 | 110.000 |
-| 51 | 50 | 1 | 0 | 102.500 | 10.250 | 112.750 |
-| 99 | 50 | 49 | 0 | 222.500 | 22.250 | 244.750 |
-| 100 | 50 | 50 | 0 | 225.000 | 22.500 | 247.500 |
-| 101 | 50 | 50 | 1 | 228.000 | 22.800 | 250.800 |
-| 125 | 50 | 50 | 25 | 300.000 | 30.000 | 330.000 |
+## 5. Danh mục 16 Use Cases & Đặc tả 8 UC trọng tâm
+
+### 5.1. Tổng quan 16 Use Cases
+`UC01` Đăng nhập & RBAC · `UC02` Đăng ký cấp điện & Khiếu nại · `UC03` Tra cứu HĐĐT & Lịch sử dùng · `UC04` Thanh toán trực tuyến VietQR · `UC05` Ghi chỉ số công tơ (App/OCR) · `UC06` Quản lý hồ sơ KH & HĐMBĐ · `UC07` Phúc tra & Duyệt chỉ số bất thường · `UC08` Thu tiền tại quầy & Đối soát · `UC09` Nhắc nợ & Ngừng/cấp điện lại · `UC10` Báo cáo doanh thu & KPI · `UC11` Quản lý tài khoản & Audit Log · `UC12` Cấu hình biểu giá động & VAT · `UC13` Đồng bộ đo xa AMR/AMI · `UC14` Tính tiền & Phát hành HĐĐT có mã CQT · `UC15` Xử lý thay/hỏng CT & Truy thu · `UC16` Gửi thông báo đa kênh.
+
+### 5.2. Đặc tả tóm tắt 8 UC trọng tâm
+1. **`UC01` – Đăng nhập & RBAC:** Nhập username/mã KH + mật khẩu → kiểm tra băm & `IsActive` → sai `>= 5` lần khóa 15 phút (`HTTP 423`) → cấp Access Token + Refresh Token theo 6 vai trò và ghi Audit Log.
+2. **`UC04` – Thanh toán VietQR:** KH chọn hóa đơn chưa thu → `create-qr` gắn `MaThamChieuNH` và `TongThanhToan` → Ngân hàng gọi `POST /api/v1/payments/webhook` kèm `X-Signature` (`HMAC-SHA256`) → kiểm tra HMAC (`401` nếu sai), kiểm tra Idempotency (`409` nếu trùng), cập nhật `DA_THU` trong transaction, gửi biên nhận & tự sinh lệnh tái lập nếu đang cắt điện.
+3. **`UC05` – Ghi chỉ số công tơ:** Chọn tuyến/kỳ → nhập chỉ số + ảnh chụp (OCR gợi ý) → tính sản lượng, tự kiểm tra ngưỡng `±30%` / `SL=0` / `CS_moi < CS_cu` (yêu cầu xác nhận quay vòng nếu hợp lệ).
+4. **`UC06` – Quản lý KH & HĐMBĐ:** Tìm theo CCCD/MST/`PE...`, tạo KH + HĐMBĐ, gán TBA/tuyến, cấp điện áp, $N_{\text{hộ}} \ge 1$, tỷ lệ `%` đa mục đích (chặn nếu tổng `≠ 100%`), thanh lý kiểm tra hết công nợ.
+5. **`UC07` – Phúc tra & Duyệt chỉ số:** Xem song song `CS_cu`, `CS_moi`, SL 3 kỳ trước, `%` chênh lệch, ảnh chụp; sửa hoặc lập `PhieuPhucTra` hiện trường; duyệt chuyển `DA_DUYET` (`2`). Chặn tính tiền nếu còn bản ghi ở trạng thái `1`.
+6. **`UC09` – Nhắc nợ & Ngừng/tái lập điện:** Nhắc lần 1 (quá `5` ngày), lần 2 (quá `10` ngày); quá `15` ngày lập đề xuất cắt → Giám đốc duyệt → báo trước 24h → trước khi cắt kiểm tra realtime API (nếu đã nộp VietQR thì hủy lệnh cắt); nộp đủ tự sinh lệnh tái lập `<= 24h`.
+7. **`UC12` – Cấu hình biểu giá động & VAT:** Nhập `SoQuyetDinh`, `HieuLucTu`, `ThueSuatVAT`, các bậc/3 khung giờ; kiểm tra liên tục không hở/chồng lấn; chạy mô phỏng trên 5 hồ sơ mẫu; Giám đốc phê duyệt kích hoạt (tự đóng `HieuLucDen` bản cũ); không xóa/ghi đè bản đã dùng.
+8. **`UC14` – Tính tiền & Phát hành HĐĐT:** Chọn kỳ/tuyến đã duyệt chỉ số → chạy tính tiền nháp (`TariffEngine`: gộp thay CT, quay vòng, tách kỳ đổi giá, Pro-rata, đa mục đích, truy thu/thoái hoàn, VAT) → rà soát → ký số XML NĐ 123 & gửi Cổng Thuế lấy `MaCQT` (lỗi mạng lưu `CHO_CAP_MA` để Retry) → xuất PDF & gửi thông báo.
+
+---
+
+## 6. Biểu giá chuẩn, Công thức & 5 Ví dụ kiểm chứng
+
+### 6.1. Bảng giá sinh hoạt & ngoài sinh hoạt (chưa VAT, VAT năm 2026 = `8%`)
+- **Sinh hoạt 5 bậc QĐ `2892/QĐ-BCT` (từ `01/11/2026`):** Bậc 1 (`0–100`): `1.901` · Bậc 2 (`101–200`): `2.289` · Bậc 3 (`201–400`): `2.894` · Bậc 4 (`401–700`): `3.456` · Bậc 5 (`>=701`): `3.844` đ/kWh.
+- **Sinh hoạt 6 bậc cũ QĐ `1279/QĐ-BCT` (từ `10/05/2025`):** Bậc 1 (`0–50`): `1.984` · Bậc 2 (`51–100`): `2.050` · Bậc 3 (`101–200`): `2.380` · Bậc 4 (`201–300`): `2.998` · Bậc 5 (`301–400`): `3.350` · Bậc 6 (`>=401`): `3.460` đ/kWh.
+- **Ngoài sinh hoạt QĐ `2892/QĐ-BCT` (`BT / TĐ / CĐ`):**
+  - Sản xuất: `>=220kV` (`1.771 / 1.101 / 3.110`); `35–<220kV` (`1.792 / 1.123 / 3.218`); `1–35kV` (`1.814 / 1.166 / 3.348`); `<1kV` (`1.966 / 1.274 / 3.586`).
+  - Kinh doanh lưu trú du lịch: `>=1kV` (`1.814 / 1.166 / 3.348`); `<1kV` (`1.966 / 1.274 / 3.586`).
+  - Kinh doanh trạm sạc xe điện: `>=1kV` (`2.549 / 1.534 / 3.758`); `<1kV` (`2.700 / 1.620 / 4.212`).
+  - Kinh doanh khác `<1kV`: `3.089 / 1.880 / 5.313`.
+  - HCSN `<1kV`: Bệnh viện/Trường học `2.030` (phẳng); Chiếu sáng công cộng/Cơ quan `2.181` (phẳng).
+
+### 6.2. Hệ thống 5 công thức toán học
+1. Sản lượng 1 đoạn: `SL = ΔCS * HSN`, với `ΔCS = CS_moi - CS_cu` (nếu `CS_moi >= CS_cu`) hoặc `(10^k - CS_cu) + CS_moi` (nếu quay vòng).
+2. Định mức bậc `i`: `Q_i = round(Q_chuan,i * N_ho * (d_thuc / d_thang))` (`MidpointRounding.AwayFromZero`).
+3. Tiền sinh hoạt trước thuế: `T_SH = Σ (q_i * p_i)` với `q_i = min(max(SL - Σ_{j<i} Q_j, 0), Q_i)`.
+4. Tiền 3 khung giờ trước thuế: `T_3G = SL_BT * p_BT + SL_TD * p_TD + SL_CD * p_CD`.
+5. Thuế & Tổng thanh toán: `T_truoc_thue = T_dien + T_truy_thu - T_thoai_hoan`; `T_VAT = round(T_truoc_thue * r_VAT)`; `T_tong = T_truoc_thue + T_VAT`.
+
+### 6.3. Năm (05) ví dụ tính toán thực tế đã kiểm chứng (Bảng 1.8)
+| Ví dụ | Kịch bản & Đầu vào | Diễn giải từng dòng | Trước thuế | VAT 8% | Tổng nộp |
+|---|---|---|---:|---:|---:|
+| **VD1** | `PE01001289` (Nguyễn Hoàng Nam), T11/2026 (30 ngày), `12.450 → 12.800` (`350 kWh`, 1 hộ) | B1: `100×1.901 = 190.100`; B2: `100×2.289 = 228.900`; B3: `150×2.894 = 434.100` | `853.100` | `68.248` | **`921.348`** |
+| **VD2** | `PE01001290` (Phạm Thu Hà), `N_hộ = 2`, `480 kWh` (B1: 200, B2: 200, B3: 400) | B1: `200×1.901 = 380.200`; B2: `200×2.289 = 457.800`; B3: `80×2.894 = 231.520` | `1.069.520` | `85.562` | **`1.155.082`** |
+| **VD3** | `PE01001295` (Cửa hàng An Phú), KD khác `<1kV`, `1.800 kWh` (`BT=1000, TĐ=400, CĐ=400`) | BT: `1.000×3.089 = 3.089.000`; TĐ: `400×1.880 = 752.000`; CĐ: `400×5.313 = 2.125.200` | `5.966.200` | `477.296` | **`6.443.496`** |
+| **VD4** | Quay vòng 5 số (`99.850→00.120` = `270 kWh`) + Thay CT mới (`0→180` = `180 kWh`) = `450 kWh` | B1: `100×1.901`; B2: `100×2.289`; B3: `200×2.894`; B4: `50×3.456 = 172.800` | `1.170.600` | `93.648` | **`1.264.248`** |
+| **VD5** | Tách kỳ đổi giá `16/10–15/11` (31 ngày), `465 kWh` | 16 ngày QĐ 1279 (`240 kWh`: `26×1.984 + 26×2.050 + 52×2.380 + 52×2.998 + 52×3.350 + 32×3.460 = 669.460`); 15 ngày QĐ 2892 (`225 kWh`: `50×1.901 + 50×2.289 + 100×2.894 + 25×3.456 = 585.300`) | `1.254.760` | `100.381` | **`1.355.141`** |
+| **TC10** | Sinh hoạt 1 hộ, kỳ lẻ `15/30` ngày (`tyLe = 0,5`), `210 kWh`, QĐ 2892 | B1: `50×1.901`; B2: `50×2.289`; B3: `100×2.894`; B4: `10×3.456` | `533.460` | `42.677` | **`576.137`** |

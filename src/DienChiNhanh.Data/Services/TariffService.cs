@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace DienChiNhanh.Data.Services;
 
 /// <summary>
-/// Use case quản lý phiên bản biểu giá điện bậc thang theo nhóm khách hàng và khóa chỉnh sửa khi đã sử dụng.
+/// Use case quản lý phiên bản biểu giá điện theo nhóm khách hàng, quyết định BCT và khóa chỉnh sửa khi đã sử dụng.
 /// </summary>
 public sealed class TariffService
 {
@@ -24,6 +24,7 @@ public sealed class TariffService
         var versions = await db.TariffVersions
             .AsNoTracking()
             .Include(v => v.Tiers)
+                .ThenInclude(t => t.TariffGroup)
             .OrderBy(v => v.CustomerType)
             .ThenByDescending(v => v.EffectiveFrom)
             .ToListAsync(cancellationToken);
@@ -34,32 +35,25 @@ public sealed class TariffService
             .Distinct()
             .ToHashSetAsync(cancellationToken);
 
-        return versions.Select(v => new TariffVersionDto(
-            Id: v.Id,
-            EffectiveFrom: v.EffectiveFrom,
-            SourceLabel: v.SourceLabel,
-            VatBasisPoints: v.VatBasisPoints,
-            IsLocked: usedIds.Contains(v.Id),
-            Tiers: v.Tiers
-                .OrderBy(t => t.TierOrder)
-                .Select(t => new TariffTierSpec(t.TierOrder, t.UpperBoundKwh, t.UnitPriceVnd))
-                .ToList(),
-            CustomerType: v.CustomerType,
-            RowVersion: RowVersionHelper.Encode(v.RowVersion)))
-            .ToList();
+        return versions.Select(v =>
+        {
+            var displayTiers = SelectDisplayTiers(v);
+            return new TariffVersionDto(
+                Id: v.Id,
+                EffectiveFrom: v.EffectiveFrom,
+                SourceLabel: v.SourceLabel,
+                VatBasisPoints: v.VatBasisPoints,
+                IsLocked: usedIds.Contains(v.Id),
+                Tiers: displayTiers,
+                CustomerType: v.CustomerType,
+                RowVersion: RowVersionHelper.Encode(v.RowVersion));
+        }).ToList();
     }
 
     public async Task<TariffVersionDto> SaveAsync(
         SaveTariffVersionRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.EffectiveFrom.Day != 1)
-        {
-            throw new DomainValidationException(
-                "Ngày hiệu lực của biểu giá phải là ngày đầu tháng (ngày 01).",
-                "EffectiveFrom");
-        }
-
         var sourceLabel = (request.SourceLabel ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(sourceLabel))
         {
@@ -84,6 +78,13 @@ public sealed class TariffService
                 $"Đã tồn tại biểu giá nhóm {groupLabel} có ngày hiệu lực {CurrencyFormatter.FormatDate(request.EffectiveFrom)}.",
                 "EffectiveFrom");
         }
+
+        var defaultGroupCode = request.CustomerType == CustomerType.Business ? "KD_KHAC" : "SH";
+        var defaultGroupId = await db.TariffGroups
+            .AsNoTracking()
+            .Where(g => g.Code == defaultGroupCode)
+            .Select(g => (int?)g.Id)
+            .FirstOrDefaultAsync(cancellationToken);
 
         const string concurrencyMessage =
             "Biểu giá điện vừa được người khác cập nhật hoặc đã khóa. Vui lòng tải lại trang biểu giá.";
@@ -120,14 +121,7 @@ public sealed class TariffService
             db.TariffTiers.RemoveRange(entity.Tiers);
             await db.SaveChangesAsync(cancellationToken);
 
-            entity.Tiers = orderedTiers.Select(t => new TariffTier
-            {
-                TariffVersionId = entity.Id,
-                TierOrder = t.TierOrder,
-                UpperBoundKwh = t.UpperBoundKwh,
-                UnitPriceVnd = t.UnitPriceVnd
-            }).ToList();
-
+            entity.Tiers = BuildTierEntities(entity.Id, defaultGroupId, orderedTiers);
             db.TariffTiers.AddRange(entity.Tiers);
         }
         else
@@ -135,16 +129,13 @@ public sealed class TariffService
             entity = new TariffVersion
             {
                 CustomerType = request.CustomerType,
+                DecisionNumber = sourceLabel.Length <= 40 ? sourceLabel : sourceLabel[..40],
                 EffectiveFrom = request.EffectiveFrom,
                 SourceLabel = sourceLabel,
                 VatBasisPoints = request.VatBasisPoints,
+                IsActive = true,
                 CreatedAt = DateTime.UtcNow,
-                Tiers = orderedTiers.Select(t => new TariffTier
-                {
-                    TierOrder = t.TierOrder,
-                    UpperBoundKwh = t.UpperBoundKwh,
-                    UnitPriceVnd = t.UnitPriceVnd
-                }).ToList()
+                Tiers = BuildTierEntities(0, defaultGroupId, orderedTiers)
             };
 
             db.TariffVersions.Add(entity);
@@ -161,5 +152,57 @@ public sealed class TariffService
             Tiers: orderedTiers,
             CustomerType: entity.CustomerType,
             RowVersion: RowVersionHelper.Encode(entity.RowVersion));
+    }
+
+    private static List<TariffTierSpec> SelectDisplayTiers(TariffVersion v)
+    {
+        var tiers = v.Tiers.AsEnumerable();
+        if (tiers.Any(t => t.TariffGroup is not null))
+        {
+            if (v.CustomerType == CustomerType.Household)
+            {
+                tiers = tiers.Where(t => t.TariffGroup is null || t.TariffGroup.Code == "SH");
+            }
+            else
+            {
+                tiers = tiers.Where(t => t.TariffGroup is null || t.TariffGroup.Code == "KD_KHAC");
+            }
+        }
+
+        return tiers
+            .OrderBy(t => t.TierOrder)
+            .Select(t => new TariffTierSpec(t.TierOrder, t.UpperBoundKwh, t.UnitPriceVnd))
+            .ToList();
+    }
+
+    private static List<TariffTier> BuildTierEntities(
+        int tariffVersionId,
+        int? groupId,
+        IReadOnlyList<TariffTierSpec> orderedTiers)
+    {
+        var prevUpper = 0;
+        var list = new List<TariffTier>(orderedTiers.Count);
+        foreach (var t in orderedTiers)
+        {
+            list.Add(new TariffTier
+            {
+                TariffVersionId = tariffVersionId,
+                TariffGroupId = groupId,
+                VoltageLevel = VoltageLevel.Low,
+                TimeSlot = TariffTimeSlot.TieredOrFlat,
+                TierOrder = t.TierOrder,
+                FromKwh = prevUpper == 0 ? 0 : prevUpper + 1,
+                UpperBoundKwh = t.UpperBoundKwh,
+                UnitPriceVnd = t.UnitPriceVnd,
+                UnitPriceDecimal = t.UnitPriceVnd
+            });
+
+            if (t.UpperBoundKwh.HasValue)
+            {
+                prevUpper = t.UpperBoundKwh.Value;
+            }
+        }
+
+        return list;
     }
 }

@@ -1,225 +1,307 @@
-# Thiết kế Kiến trúc & Dữ liệu – Hệ thống Điện Chi Nhánh
+# Thiết kế Kiến trúc, CSDL 18 Bảng & Giao diện – Electricity bill ProMax (`DienChiNhanh`)
 
-## 1. Kiến trúc thành phần
+Tài liệu thiết kế này đồng bộ kiến trúc của workspace `DienChiNhanh` (`.NET 10 LTS`, EF Core 10 Microsoft SQL Server, ASP.NET Core Web API, SignalR, React 19 + TypeScript + Tailwind CSS v4, WPF + WebView2) với thiết kế **18 bảng 3NF, 18 RESTful API `/api/v1`, thuật toán tính tiền điện và giao diện chuẩn báo cáo `N1.docx`**.
 
-Giải pháp tổ chức theo mô hình 3 lớp gọn nhẹ, tách hoàn toàn nghiệp vụ tính toán khỏi WPF và EF Core:
+---
+
+## 1. Kiến trúc Thành phần & Triển khai
 
 ```mermaid
 flowchart LR
-    subgraph Desktop["DienChiNhanh.Desktop (WPF .NET 10 + WebView2)"]
-        WEB["WebUI nhúng (React 19 + TypeScript + Tailwind CSS)"]
-        BRIDGE["WebBridgeHandler (JSON-RPC) + InvoicePrintPreviewWindow (A4 + VietQR)"]
-        WEB <--> BRIDGE
+    subgraph Client["Tầng Khách (Client Tier)"]
+        DESKTOP["DienChiNhanh.Desktop (WPF .NET 10 + WebView2 + Print A4)"]
+        WEBUI["DienChiNhanh.WebUI (React 19 + TypeScript + Tailwind CSS v4)"]
+        PORTAL["Cổng tra cứu KH (/portal + VietQR + Ước tính 5 bậc)"]
+        DESKTOP --- WEBUI
     end
 
-    subgraph Data["DienChiNhanh.Data (EF Core 10 + SQL Server)"]
-        SVC["Services (CustomerMeter, Reading, Tariff, Invoice, Payment, Report, Dashboard)"]
-        DB["AppDbContext + DynamicAppDbContextFactory + DatabaseInitializer"]
-        SVC --> DB
+    subgraph ApiTier["Tầng Ứng dụng & Cổng API (Application Tier)"]
+        API["DienChiNhanh.Api (/api/v1/* + JWT/RBAC 6 vai trò + SignalR)"]
+        MOCK["Sandbox Gateways (AMR/AMI, Thuế CQT/HSM, VietQR Webhook, Zalo/SMS)"]
+        API --- MOCK
     end
 
-    subgraph Core["DienChiNhanh.Core (Thuần C#)"]
-        ENT["Entities & Enums"]
-        CALC["TariffCalculator & PeriodHelper"]
+    subgraph CoreData["Lõi Nghiệp vụ & Dữ liệu (Domain & Data Tier)"]
+        CORE["DienChiNhanh.Core (Entities + TariffCalculator 5 bậc/3 giá/tách kỳ)"]
+        DATA["DienChiNhanh.Data (EF Core 10 + Services + Stored Procedure ±30%)"]
+        DATA --> CORE
     end
 
-    SQLSRV[("Microsoft SQL Server\n(Local / LAN / Cloud Somee)")]
+    SQL[("Microsoft SQL Server\n(18 bảng 3NF + sp_PhatHienBatThuongChiSo)")]
 
-    BRIDGE --> SVC
-    SVC --> CALC
-    SVC --> ENT
-    DB --> ENT
-    DB --> SQLSRV
+    DESKTOP -->|DirectSql| DATA
+    DESKTOP -->|ApiServer + SignalR| API
+    PORTAL --> API
+    API --> DATA
+    DATA --> SQL
 ```
 
-- **`DienChiNhanh.Core`**: Không tham chiếu `EF Core`, `Data` hay `WPF`. Chứa các lớp thực thể, `TariffCalculator` (hàm thuần dùng chung cho xem trước và phát hành), `PeriodHelper`, `DomainValidationException`.
-- **`DienChiNhanh.Data`**: Chứa `AppDbContext`, `DynamicAppDbContextFactory`, `DatabaseConfig`, EF Migrations SQL Server, `DatabaseInitializer` (migrate + seed 1 lần) và 7 Service nghiệp vụ dùng `IDbContextFactory<AppDbContext>` ngắn hạn cho từng thao tác.
-- **`DienChiNhanh.WebUI` & `DienChiNhanh.Desktop`**: Giao diện React/Tailwind đóng gói thành 1 tệp `index.html` nhúng trong `.exe`, hiển thị qua WebView2 không viền (`WindowChrome`) và giữ `FlowDocument` khổ A4 (kèm mã VietQR vector minh họa) qua `PrintDialog`.
+- **`DienChiNhanh.Core` (`Domain Layer`):** Không phụ thuộc EF Core, ASP.NET Core hay WPF. Chứa thực thể, enum, `PasswordHasher`, `PeriodHelper` và `TariffCalculator` (hàm thuần dùng `decimal` 128-bit, hỗ trợ 5 bậc/6 bậc/3 khung giờ, quay vòng $10^k$, Pro-rata, tách kỳ đổi giá, đa mục đích).
+- **`DienChiNhanh.Data` (`Application & Infrastructure Layer`):** `AppDbContext`, `DynamicAppDbContextFactory`, `DatabaseConfig`, EF Core Migrations, `DatabaseInitializer`, Stored Procedure `sp_PhatHienBatThuongChiSo`, cùng các Service nghiệp vụ (`CustomerMeterService`, `ReadingService`, `InspectionService`, `TariffService`, `InvoiceService`, `PaymentService`, `DebtCutoffService`, `NotificationService`, `ReportService`, `DashboardService`, `AuthService`, `AuditService`, `AiAssistantService`, `MeterOcrService`).
+- **`DienChiNhanh.Api` (`Presentation / Gateway Layer`):** ASP.NET Core Web API `/api/v1/...`, JWT Access/Refresh Token, RBAC 6 vai trò, `RowVersion` (`HTTP 409`), SignalR `/hubs/branch`, Cổng khách hàng `/portal` và Sandbox mô phỏng 4 hệ thống ngoài (`E7`–`E10`).
+- **`DienChiNhanh.WebUI` & `DienChiNhanh.Desktop`:** Giao diện React 19 đóng gói đơn tệp nhúng trong WPF WebView2 (hỗ trợ cả `DirectSql` và `ApiServer`), giữ **Trợ lý AI Insights**, **OCR ảnh công tơ**, **Auto-update GitHub Releases + SHA-256** và cửa sổ in HĐĐT khổ A4 (`InvoicePrintPreviewWindow`).
 
 ---
 
-## 2. Mô hình Dữ liệu Thực thể – Quan hệ (ERD)
+## 2. Cơ sở dữ liệu 18 Bảng chuẩn 3NF (ERD Mermaid)
+
+> Lưu ý ánh xạ tên: Báo cáo `N1.docx` đặt tên bảng tiếng Việt (`KhachHang`, `HopDongDien`, ...), trong mã nguồn EF Core ánh xạ sang tên tiếng Anh nhất quán (`Customers`, `ElectricityContracts`, ...).
 
 ```mermaid
 erDiagram
-    Customer ||--o{ Meter : "sở hữu"
-    Meter ||--o{ MeterReading : "ghi theo kỳ"
+    Substation ||--o{ ReadingRoute : "chia tuyến"
+    Customer ||--o{ ElectricityContract : "ký hợp đồng"
+    ReadingRoute ||--o{ ElectricityContract : "quản lý"
+    ElectricityContract ||--o{ ContractPurpose : "tỷ lệ % = 100"
+    TariffGroup ||--o{ ContractPurpose : "nhóm giá"
+    ElectricityContract ||--o{ Meter : "gắn công tơ"
+    Meter ||--o{ MeterReplacement : "lịch sử đổi"
+    Meter ||--o{ MeterReading : "chỉ số kỳ"
     BillingPeriod ||--o{ MeterReading : "thuộc kỳ"
-    MeterReading ||--o| Invoice : "phát hành 1 hóa đơn"
-    Meter ||--o{ Invoice : "hóa đơn của công tơ"
-    BillingPeriod ||--o{ Invoice : "hóa đơn của kỳ"
-    TariffVersion ||--o{ TariffTier : "gồm các bậc"
-    TariffVersion ||--o{ Invoice : "áp dụng cho"
-    Invoice ||--o{ InvoiceLine : "chi tiết snapshot"
-    Invoice ||--o| Payment : "thu đủ 1 lần"
+    MeterReading ||--o| InspectionTicket : "phiếu phúc tra"
+    TariffVersion ||--o{ TariffTier : "chi tiết bậc/giờ"
+    TariffGroup ||--o{ TariffTier : "thuộc nhóm"
+    ElectricityContract ||--o{ Invoice : "hóa đơn kỳ"
+    BillingPeriod ||--o{ Invoice : "kỳ hóa đơn"
+    TariffVersion ||--o{ Invoice : "phiên bản áp dụng"
+    Invoice ||--o{ InvoiceLine : "chi tiết bảng kê"
+    Invoice ||--o{ Payment : "thanh toán"
+    Invoice ||--o{ CutoffOrder : "lệnh cắt/tái lập"
+    AppUser ||--o{ AuditLog : "nhật ký kiểm toán"
+    Customer ||--o{ NotificationLog : "thông báo đa kênh"
+    Customer ||--o{ CustomerRequest : "yêu cầu/khiếu nại"
 
     Customer {
-        int Id PK
-        string Code UK "Mã hộ duy nhất"
-        string FullName
-        string Address
+        bigint Id PK
+        varchar Code UK "PE0100xxxx"
+        nvarchar FullName
+        varchar CccdMst
+        varchar Phone
+        varchar Email
+        nvarchar Address
+        tinyint CustomerCategory "1=CN,2=HKD,3=DN,4=HCSN"
         bool IsActive
-        datetime CreatedAt
     }
-
+    ElectricityContract {
+        bigint Id PK
+        bigint CustomerId FK
+        varchar ContractNumber UK
+        int ReadingRouteId FK
+        int HouseholdCount "N_ho >= 1"
+        tinyint VoltageLevel "1=Ha,2=Trung,3=Cao"
+        tinyint Status "1=DangCap,2=TamNgung,3=ThanhLy"
+    }
+    ContractPurpose {
+        bigint Id PK
+        bigint ContractId FK
+        int TariffGroupId FK
+        decimal Percentage "Tong = 100%"
+    }
     Meter {
-        int Id PK
-        int CustomerId FK
-        string SerialNumber UK "Sê-ri duy nhất"
-        int StartYear
-        int StartMonth
-        int InitialIndex "kWh nguyên >= 0"
+        bigint Id PK
+        bigint ContractId FK
+        varchar SerialNumber UK
+        decimal Multiplier "HSN (TU x TI)"
+        tinyint DialDigits "k = 5 hoac 6"
+        bool IsAmr
+        date CalibrationDueDate
+        varchar SealCode
         bool IsActive
     }
-
-    BillingPeriod {
-        int Id PK
-        int Year
-        int Month "UK (Year, Month)"
-    }
-
     MeterReading {
-        int Id PK
-        int MeterId FK "UK (MeterId, BillingPeriodId)"
+        bigint Id PK
+        bigint MeterId FK "UK(MeterId, PeriodId)"
         int BillingPeriodId FK
-        int OldIndex "kWh nguyên"
-        int NewIndex "kWh nguyên"
-        int ConsumptionKwh "kWh nguyên"
-        int Status "0=Draft, 1=Issued"
-        datetime UpdatedAt
-        datetime IssuedAt
+        int OldIndexBt
+        int NewIndexBt
+        int OldIndexCd
+        int NewIndexCd
+        int OldIndexTd
+        int NewIndexTd
+        bool IsRollover
+        int ConsumptionKwh
+        nvarchar PhotoUrl
+        tinyint ApprovalStatus "0=MoiGhi,1=CanhBao,2=DaDuyet"
     }
-
     TariffVersion {
         int Id PK
-        date EffectiveFrom UK "Ngày 01 đầu tháng"
-        string SourceLabel
-        int VatBasisPoints "1000 = 10%"
-        datetime CreatedAt
+        varchar DecisionNumber UK "2892/QD-BCT"
+        date EffectiveFrom
+        date EffectiveTo "NULL = hien hanh"
+        decimal VatPercent "8.00 nam 2026"
+        bool IsActive
     }
-
     TariffTier {
         int Id PK
-        int TariffVersionId FK "UK (TariffVersionId, TierOrder)"
-        int TierOrder "1..N"
-        int UpperBoundKwh "Nullable ở bậc cuối"
-        long UnitPriceVnd "VND nguyên"
+        int TariffVersionId FK
+        int TariffGroupId FK
+        tinyint VoltageLevel
+        tinyint TimeSlot "0=BacThang/Phang,1=BT,2=TD,3=CD"
+        int TierOrder
+        int FromKwh
+        int ToKwh "NULL = mo"
+        decimal UnitPrice "DECIMAL(12,2)"
     }
-
     Invoice {
-        int Id PK
-        string InvoiceNumber UK
-        int MeterReadingId FK "UK"
-        int MeterId FK "UK (MeterId, BillingPeriodId)"
+        bigint Id PK
+        bigint ContractId FK
         int BillingPeriodId FK
         int TariffVersionId FK
-        string CustomerCodeSnapshot
-        string CustomerNameSnapshot
-        string CustomerAddressSnapshot
-        string MeterSerialSnapshot
-        string TariffSourceSnapshot
-        int PeriodYear
-        int PeriodMonth
-        int OldIndex
-        int NewIndex
-        int ConsumptionKwh
-        long SubtotalVnd
-        int VatBasisPoints
-        long VatAmountVnd
-        long TotalVnd
-        datetime IssuedAt
+        tinyint InvoiceKind "1=Goc,2=DieuChinh,3=ThayThe"
+        varchar SeriesSymbol "1C26TDL"
+        varchar InvoiceNumber UK
+        varchar TaxAuthorityCode "MaCQT"
+        int TotalKwh
+        decimal SubtotalVnd "DECIMAL(15,0)"
+        decimal SurchargeVnd
+        decimal RefundVnd
+        decimal VatAmountVnd "DECIMAL(15,0)"
+        decimal TotalVnd "CHECK = Subtotal+VAT"
+        date DueDate
+        tinyint Status "0=Nhap..5=DaDC"
     }
-
-    InvoiceLine {
-        int Id PK
-        int InvoiceId FK "UK (InvoiceId, TierOrder)"
-        int TierOrder
-        string TierDescription
-        int FromKwh
-        int ToKwh "Nullable nếu bậc mở"
-        int Kwh
-        long UnitPriceVnd
-        long LineAmountVnd
-    }
-
     Payment {
-        int Id PK
-        int InvoiceId FK "UK"
-        long AmountVnd "Bằng Invoice.TotalVnd"
+        bigint Id PK
+        bigint InvoiceId FK
+        tinyint Channel "1=Quay,2=VietQR,3=TrichNo,4=Vi"
+        decimal AmountVnd
+        varchar BankReferenceCode UK "Idempotency"
         datetime PaidAt
-        string Note
+    }
+    AuditLog {
+        bigint Id PK
+        int UserId FK
+        varchar Action
+        varchar EntityType
+        nvarchar OldDataJson
+        nvarchar NewDataJson
+        datetime Timestamp
     }
 ```
 
+*(Các bảng bổ trợ còn lại trong bộ 18+ bảng: `TramBienAp`/`Substation`, `TuyenGhi`/`ReadingRoute`, `NhomGiaDien`/`TariffGroup`, `LichSuThayCongTo`/`MeterReplacement`, `KyHoaDon`/`BillingPeriod`, `PhieuPhucTra`/`InspectionTicket`, `ChiTietHoaDon`/`InvoiceLine`, `LenhNgungCapDien`/`CutoffOrder`, `ThongBao`/`NotificationLog`, `KhieuNai`/`CustomerRequest`.)*
+
 ---
 
-## 3. Sơ đồ trình tự: Luồng Phát hành hóa đơn
+## 3. Sơ đồ Tuần tự (Sequence Diagrams)
 
+### 3.1. `UC14` – Tính tiền điện & Phát hành HĐĐT có mã CQT
 ```mermaid
 sequenceDiagram
-    actor NV as Nhân viên lập hóa đơn
-    participant UI as InvoicesView (WebUI) / WebBridgeHandler
-    participant SVC as InvoiceService
-    participant CALC as TariffCalculator
-    participant DB as SQL Server (AppDbContext)
+    actor NV as NV Kinh doanh (E3)
+    participant UI as WebUI (Invoices)
+    participant API as BillingAPI (/api/v1/billing)
+    participant ENG as TariffCalculator
+    participant DB as SQL Server
+    participant TAX as Cổng Thuế (Sandbox E8)
+    participant NOTI as Thông báo (E10)
 
-    NV->>UI: Chọn chỉ số Draft -> Xem trước
-    UI->>SVC: PreviewByReadingAsync(readingId)
-    SVC->>DB: Đọc MeterReading + Customer + Meter + Period
-    SVC->>DB: Chọn TariffVersion (EffectiveFrom <= đầu kỳ, mới nhất)
-    alt Không có biểu giá phù hợp
-        SVC-->>UI: Báo lỗi thiếu biểu giá, giữ nguyên Draft
-    else Có biểu giá
-        SVC->>CALC: Calculate(ConsumptionKwh, TariffSpec)
-        CALC-->>SVC: BillingCalculationResult (Lines, Subtotal, Vat, Total)
-        SVC-->>UI: Hiển thị bảng từng bậc và tổng tiền
+    NV->>UI: Chọn kỳ & tuyến -> Tính tiền nháp
+    UI->>API: POST /api/v1/billing/run-draft
+    API->>DB: Lấy HĐ có chỉ số ApprovalStatus = 2 (Đã duyệt)
+    loop Từng hợp đồng
+        API->>ENG: Calculate(chỉ số, thay CT, đổi giá, % MĐ, truy thu/thoái hoàn)
+        ENG-->>API: ChiTietHoaDon (decimal, VAT 8%)
     end
+    API->>DB: Lưu HoaDonDien (Nháp) + ChiTietHoaDon
+    API-->>UI: Trả bảng tổng hợp nháp
 
-    NV->>UI: Nhấn Phát hành -> Xác nhận
-    UI->>SVC: IssueAsync(readingId)
-    SVC->>DB: BeginTransactionAsync()
-    SVC->>DB: Đọc lại MeterReading, kiểm tra Status == Draft & chưa có Invoice
-    SVC->>CALC: Calculate(ConsumptionKwh, TariffSpec)
-    SVC->>DB: Insert Invoice (snapshot) + InvoiceLines
-    SVC->>DB: Update MeterReading.Status = Issued, IssuedAt = now
-    alt Lỗi hoặc trùng Unique Index
-        SVC->>DB: RollbackAsync()
-        SVC-->>UI: Thông báo lỗi tiếng Việt (không có hóa đơn mồ côi)
-    else Thành công
-        SVC->>DB: CommitAsync()
-        SVC-->>UI: Trả về Invoice snapshot, khóa nút Phát hành
+    NV->>UI: Nhấn Ký số & Phát hành HĐĐT
+    UI->>API: POST /api/v1/billing/publish
+    API->>TAX: Gửi XML chuẩn NĐ 123 + Chữ ký số
+    alt CQT hợp lệ
+        TAX-->>API: Trả MaCQT (32 ký tự)
+        API->>DB: Cập nhật DA_PHAT_HANH + MaCQT (UX_HoaDon_Goc)
+        API->>NOTI: Đẩy lệnh gửi Zalo OA / SMS / Email
+    else Lỗi kết nối / Timeout
+        API->>DB: Lưu CHO_CAP_MA để tự động Retry
+    end
+    API-->>UI: Hiển thị số HĐ thành công / chờ mã CQT
+```
+
+### 3.2. `UC04` – Thanh toán VietQR & Webhook gạch nợ tự động
+```mermaid
+sequenceDiagram
+    actor KH as Khách hàng (E1)
+    participant PORTAL as Cổng KH (/portal)
+    participant PAY as PaymentAPI (/api/v1/payments)
+    participant BANK as VietQR / Ngân hàng (E9)
+    participant DB as SQL Server
+
+    KH->>PORTAL: Chọn hóa đơn -> Thanh toán VietQR
+    PORTAL->>PAY: POST /api/v1/payments/create-qr
+    PAY->>BANK: Sinh QR động (TongThanhToan, MaThamChieuNH)
+    PAY-->>PORTAL: Trả ảnh QR + nội dung CK
+    KH->>BANK: Quét QR & xác thực OTP
+    BANK->>PAY: POST /api/v1/payments/webhook (X-Signature: HMAC-SHA256)
+    alt Sai HMAC-SHA256
+        PAY-->>BANK: HTTP 401 Unauthorized
+    else Trùng MaThamChieuNH (Idempotency)
+        PAY-->>BANK: HTTP 409 Conflict
+    else Hợp lệ & khớp số tiền
+        PAY->>DB: BEGIN TRAN -> Insert ThanhToan + Update HoaDonDien = DA_THU -> COMMIT
+        PAY-->>BANK: HTTP 200 OK
     end
 ```
 
 ---
 
-## 4. Từ điển dữ liệu và Ràng buộc toàn vẹn
+## 4. Chỉ mục toàn vẹn & Thủ tục lưu trữ (`SQL Server`)
 
-| Bảng | Cột chính & Kiểu | Đơn vị | Ràng buộc DB & Nghiệp vụ |
-|---|---|---|---|
-| `Customer` | `Code` (`string(32)`), `FullName` (`string(120)`), `Address` (`string(250)`), `IsActive` (`bool`) | - | `UNIQUE(Code)`; không rỗng; không xóa khi có `Meter` có lịch sử, chuyển `IsActive=false`. |
-| `Meter` | `SerialNumber` (`string(50)`), `StartYear` (`int`), `StartMonth` (`int`), `InitialIndex` (`int`), `IsActive` (`bool`) | `kWh` nguyên | `UNIQUE(SerialNumber)`; `InitialIndex >= 0`; `1 <= StartMonth <= 12`; mỗi hộ chỉ 1 công tơ `IsActive=true`; khóa sửa `Start*`/`InitialIndex` khi đã có `MeterReading`. |
-| `BillingPeriod` | `Year` (`int`), `Month` (`int`) | - | `UNIQUE(Year, Month)`; `1 <= Month <= 12`. |
-| `MeterReading` | `OldIndex`, `NewIndex`, `ConsumptionKwh` (`int`), `Status` (`int`) | `kWh` nguyên | `UNIQUE(MeterId, BillingPeriodId)`; `NewIndex >= OldIndex >= 0`; `ConsumptionKwh = NewIndex - OldIndex`; cấm sửa khi `Status = Issued`. |
-| `TariffVersion` | `EffectiveFrom` (`DateOnly`), `SourceLabel` (`string(150)`), `VatBasisPoints` (`int`) | `1/10000` | `UNIQUE(EffectiveFrom)`; `EffectiveFrom.Day == 1`; `VatBasisPoints >= 0`; khóa sửa khi đã có `Invoice` tham chiếu. |
-| `TariffTier` | `TierOrder` (`int`), `UpperBoundKwh` (`int?`), `UnitPriceVnd` (`long`) | `kWh`, `VND` | `UNIQUE(TariffVersionId, TierOrder)`; `UnitPriceVnd >= 0`; cận tăng nghiêm ngặt; chỉ bậc cuối `UpperBoundKwh IS NULL`. |
-| `Invoice` | `InvoiceNumber`, các cột `*Snapshot`, `SubtotalVnd`, `VatAmountVnd`, `TotalVnd` (`long`) | `kWh`, `VND` | `UNIQUE(InvoiceNumber)`, `UNIQUE(MeterReadingId)`, `UNIQUE(MeterId, BillingPeriodId)`; `FK` dùng `Restrict`. |
-| `InvoiceLine` | `TierOrder`, `FromKwh`, `ToKwh`, `Kwh`, `UnitPriceVnd`, `LineAmountVnd` | `kWh`, `VND` | `UNIQUE(InvoiceId, TierOrder)`; `Kwh > 0`; `LineAmountVnd = Kwh * UnitPriceVnd`. |
-| `Payment` | `InvoiceId` (`int`), `AmountVnd` (`long`), `PaidAt` (`DateTime`) | `VND` | `UNIQUE(InvoiceId)`; `AmountVnd == Invoice.TotalVnd`; tạo bản ghi = Đã thu (kể cả `0 đ`). |
+- **Ràng buộc toàn vẹn cốt lõi:**
+  - `UX_HoaDon_Goc`: `CREATE UNIQUE INDEX UX_HoaDon_Goc ON Invoices(ContractId, BillingPeriodId) WHERE InvoiceKind = 1;`
+  - `UX_ThanhToan_Ref`: `CREATE UNIQUE INDEX UX_ThanhToan_Ref ON Payments(BankReferenceCode) WHERE BankReferenceCode IS NOT NULL;`
+  - `CK_TongTien`: `CHECK (TotalVnd = SubtotalVnd + SurchargeVnd - RefundVnd + VatAmountVnd)`
+  - `IX_HoaDon_CongNo`: Non-clustered index trên `(Status, DueDate)` kèm `TotalVnd` phục vụ quét nhắc nợ `5/10/15` ngày.
+- **Stored Procedure `sp_PhatHienBatThuongChiSo`:**
+  - So sánh sản lượng kỳ `@KyId` với kỳ `@KyId - 1` đã duyệt: nếu `SanLuongKWh = 0`, `CS_Moi < CS_Cu` (chưa xác nhận quay vòng), hoặc `|SL - SL_Truoc| * 100 / SL_Truoc >= 30%`, tự động gán `TrangThaiDuyet = 1` (`CANH_BAO_BAT_THUONG`) và trả về số ca cần phúc tra.
 
 ---
 
-## 5. Phác thảo bố cục màn hình (UI Layout)
+## 5. Danh mục 18 RESTful API (`/api/v1/...`) & Thuật toán lõi
 
-Cửa sổ chính (`MainWindow` không viền qua WebView2) gồm **Thanh tiêu đề tùy biến** (kéo thả, `Ctrl+K` Command Palette, chuyển Dark/Light Mode), **Thanh điều hướng bên trái** (thu gọn được, cấu hình kết nối `DirectSql` / `ApiServer + SignalR`, nút kiểm tra cập nhật GitHub Releases) và **Vùng nội dung chính** gồm 8 màn hình (`Ctrl+0` đến `Ctrl+7`):
+### 5.1. 18 Endpoints trọng tâm (Bảng 4.11 báo cáo)
+| Method | Endpoint | Quyền RBAC | Chức năng |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/login` | Công khai | Đăng nhập, khóa 15p khi sai 5 lần (`423`), trả JWT + Refresh Token |
+| `GET/POST` | `/api/v1/customers` | `E3, E4, E5` | Tìm kiếm/phân trang hoặc tạo mới hồ sơ KH (`PE0100xxxx`) |
+| `POST` | `/api/v1/contracts` | `E3` | Lập HĐMBĐ, gán tuyến TBA, $N_{\text{hộ}}$, tỷ lệ `%` đa mục đích (`= 100%`) |
+| `POST` | `/api/v1/meters/replace` | `E2, E3` | Lập biên bản thay công tơ giữa kỳ, niêm chì & chốt chỉ số cũ |
+| `POST` | `/api/v1/readings/sync-amr` | `E3`, Hệ thống | Đồng bộ chỉ số tự động từ hệ thống đo xa AMR/AMI (Mock) |
+| `POST` | `/api/v1/readings/batch` | `E2` | Đẩy lô chỉ số + ảnh chụp từ App/CSV ngoại tuyến |
+| `GET` | `/api/v1/readings/anomalies` | `E3, E5` | Lấy danh sách cảnh báo sản lượng bất thường `>= ±30%` / `SL=0` |
+| `PUT` | `/api/v1/readings/{id}/approve` | `E3` | Phê duyệt / cập nhật chỉ số sau phúc tra (`TrangThaiDuyet = 2`) |
+| `POST` | `/api/v1/tariffs/versions` | `E6` (+ `E5` duyệt) | Khai báo phiên bản biểu giá mới (QĐ BCT & VAT) |
+| `POST` | `/api/v1/billing/run-draft` | `E3` | Chạy lô tính tiền điện nháp cho kỳ / tuyến ghi |
+| `POST` | `/api/v1/billing/publish` | `E3, E5` | Ký số XML NĐ 123 và gửi Cổng Thuế cấp `MaCQT` |
+| `GET` | `/api/v1/invoices/{id}/pdf` | `E1*, E3, E4` | Tải / xem PDF hóa đơn điện tử kèm VietQR |
+| `POST` | `/api/v1/payments/create-qr` | `E1*, E4` | Sinh mã VietQR động cho hóa đơn cần nộp |
+| `POST` | `/api/v1/payments/webhook` | `HMAC-Bank` | Tiếp nhận Webhook gạch nợ tự động (`401` sai HMAC, `409` trùng RefId) |
+| `POST` | `/api/v1/payments/counter` | `E4` | Ghi nhận thu tiền mặt / POS tại quầy giao dịch |
+| `POST` | `/api/v1/cutoffs/issue` | `E4 -> E5` | Đề xuất & duyệt lệnh ngừng cấp điện quá hạn `>15` ngày |
+| `GET` | `/api/v1/reports/dashboard` | `E3, E4, E5` | Số liệu KPI, doanh thu 12 tháng, tỷ lệ thu, thuế GTGT, tuổi nợ |
+| `GET` | `/api/v1/audit-logs` | `E6, E5` | Tra cứu nhật ký kiểm toán trước–sau theo User/bảng/thời gian |
 
-0. **Tổng quan chi nhánh (`DashboardView`):** 4 thẻ KPI tiến độ ghi/sản lượng/doanh thu/công nợ, biểu đồ cột xu hướng 6 kỳ (chuyển đổi Doanh thu / kWh), danh sách cảnh báo thông minh (tăng >50%, chưa ghi, nháp chờ phát hành, nợ chưa thu) và Top 5 hộ tiêu thụ cao nhất.
-1. **Khách hàng & công tơ (`CustomersView`):** Tìm kiếm mã/tên/sê-ri, lọc *Đang hoạt động*, thêm/sửa thông tin hộ (Sinh hoạt / Kinh doanh) & công tơ (kèm `CustomerRowVersion` chống ghi đè), đổi công tơ giữa kỳ (`ReplaceMeterModal`) và *Ngừng sử dụng* giữ lịch sử.
-2. **Ghi điện (`ReadingsView`):** Chọn kỳ, hiển thị chỉ số cũ (chỉ đọc), cộng dồn kWh công tơ cũ, nhập hàng loạt qua CSV/Excel, quét ảnh chụp mặt công tơ bằng **AI/OCR** (`ai.pickAndOcrMeter` kèm cảnh báo bất thường), nhập chỉ số mới tính kWh tức thời, nút *Lưu nháp (`Enter`, kiểm tra `RowVersion`)* và chuyển sang Hóa đơn.
-3. **Biểu giá (`TariffsView`):** Danh sách phiên bản biểu giá theo nhóm Sinh hoạt / Kinh doanh (khóa sửa nếu đã dùng), tạo/sửa bậc thang động và thuế VAT (%) kèm `RowVersion`.
-4. **Hóa đơn & thu tiền (`InvoicesView`):** Lọc trạng thái, xem trước/chi tiết phiếu tiền điện, nút **Phát hành hóa đơn**, **Phát hành tất cả nháp**, **Thu tiền đủ** (Tiền mặt / VietQR / Ví điện tử) và **Xem & In A4**.
-5. **Báo cáo (`ReportsView`):** 4 thẻ tổng hợp, thanh tiến độ thu, bảng đối chiếu, nút **Xuất Excel (CSV)** (UTF-8 BOM) và mở xem/in A4 từng dòng.
-6. **Tài khoản & Nhật ký (`AdminView`):** Phân quyền 4 vai trò (`Admin`, `MeterReader`, `BillingClerk`, `Cashier`) và tra cứu nhật ký thao tác `AuditLog`.
-7. **Trợ lý AI Insights (`AiAssistantView`):** Hỏi đáp bằng tiếng Việt tự nhiên trực tiếp trên SQL Server (hoặc kết hợp Gemini API), hiển thị câu trả lời, bảng số liệu đối soát và gợi ý hỏi tiếp.
-8. **Cửa sổ xem trước bản in A4 (`InvoicePrintPreviewWindow`):** `FlowDocumentScrollViewer` hiển thị `"PHIẾU TIỀN ĐIỆN MÔ PHỎNG"`, bảng bậc giá, thông tin chuyển khoản kèm mã VietQR vector minh họa và nút `PrintDialog`.
-9. **Cổng tra cứu khách hàng công khai (`/portal` & `/api/public/lookup`):** Cho phép hộ dân tự tra cứu hóa đơn chi tiết theo mã khách hàng trên trình duyệt.
+### 5.2. Tóm tắt thuật toán `TariffCalculator` (Mục 4.6 báo cáo)
+1. **Gộp sản lượng & Quay vòng:** Duyệt các bản ghi đã duyệt của hợp đồng trong kỳ (bao gồm công tơ cũ nếu đổi giữa kỳ): `hieuCS = (csMoi >= csCu) ? (csMoi - csCu) : ((10^k - csCu) + csMoi)`; cộng `ROUND(hieuCS * HSN)`.
+2. **Tách kỳ đổi giá:** Giao khoảng `[Ky.TuNgay .. Ky.DenNgay]` với các `PhienBanBieuGia` hiệu lực; đoạn cuối nhận phần dư `slConLai` để tổng kWh các đoạn bằng `tongSL`; tính `tyLeNgay = doan.SoNgay / SoNgayCuaThangChuan`.
+3. **Phân bổ đa mục đích & Áp giá:** Phân bổ `slDoan` theo `%` mục đích; gọi `TinhLuyTienBacThang(slMD, bacGia, SoHo, tyLeNgay)` cho Sinh hoạt, `TinhBaKhungGio(BT, TD, CD)` cho SX/KD, hoặc `slMD * DonGiaPhang` cho HCSN.
+4. **Truy thu & VAT:** Cộng truy thu, trừ thoái hoàn; `tienVAT = ROUND_AWAY_FROM_ZERO(tienTruocThue * ThueSuatVAT / 100)`.
+
+---
+
+## 6. Thiết kế Giao diện UI/UX & Mẫu Hóa đơn điện tử
+
+- **Bảng màu nhận diện EVN:** Xanh dương đậm `#0B3D91` (chủ đạo), Vàng cam năng lượng `#D97706` (cảnh báo phúc tra), Xanh ngọc `#0F766E` (hợp lệ/đã thu), Đỏ `#B91C1C` (quá hạn/cắt điện). Giữ tùy chọn chuyển đổi theme sẵn có cho người dùng Desktop.
+- **Bố cục các màn hình chính (9 mục RBAC + AI Insights):**
+  - `00. Tổng quan`: 4 thẻ KPI (Tổng KH, Sản lượng kỳ, Doanh thu, Tỷ lệ thu), biểu đồ cột **12 tháng** (tô nổi tháng cao điểm), bảng cảnh báo ưu tiên (`±30%`, quá hạn `>15` ngày, đổi công tơ, mất tín hiệu AMR).
+  - `01. Khách hàng & HĐMBĐ`: Hồ sơ `PE0100xxxx`, CCCD/MST, TBA/Tuyến, $N_{\text{hộ}}$, bảng tỷ lệ đa mục đích `100%`, đổi công tơ giữa kỳ & cảnh báo hạn kiểm định.
+  - `02. Ghi chỉ số & Phúc tra`: Chọn tuyến/kỳ, nhập chỉ số tổng hoặc `BT/CĐ/TĐ`, đồng bộ AMR, **Quét ảnh AI/OCR**, danh sách cảnh báo `±30%` & Phiếu phúc tra bắt buộc duyệt trước khi tính tiền.
+  - `03. Biểu giá động`: Quản lý QĐ `2892/QĐ-BCT`, `1279/QĐ-BCT`, VAT `8%`, nút **Mô phỏng tính thử** trên 5 hồ sơ mẫu, phê duyệt kích hoạt.
+  - `04. Hóa đơn & Thanh toán`: Tính nháp → Ký số & phát hành HĐĐT (mã CQT, Retry `CHO_CAP_MA`), Điều chỉnh/Thay thế, VietQR + Webhook, Thu quầy & Đối soát sao kê.
+  - `05. Công nợ & Cắt/Đóng điện`: Nhắc nợ 5/10 ngày, đề xuất & duyệt cắt `>15` ngày, kiểm tra realtime hủy cắt khi đã nộp tiền, lệnh tái lập `<=24h`.
+  - `06. Báo cáo & Thuế`: Sản lượng, Doanh thu, **Thuế GTGT**, **Tuổi nợ quá hạn**, xuất Excel/CSV & PDF.
+  - `07. Quản trị & Audit Log`: 6 vai trò RBAC, tra cứu JSON trước–sau.
+  - `08. Trợ lý AI Insights`: Hỏi đáp tiếng Việt tự nhiên trực tiếp trên SQL Server + Gemini/OpenAI-Compatible.
+  - **Cổng KH `/portal`:** Thẻ hóa đơn kỳ hiện tại, biểu đồ 6–12 tháng, tải PDF/XML, VietQR thanh toán, ước tính tiền điện 5 bậc, gửi khiếu nại/đăng ký cấp điện.
+  - **Mẫu in HĐĐT A4 (`InvoicePrintPreviewWindow`):** Mẫu số/Ký hiệu `1C26TĐL`, Số HĐ 8 số, Mã CQT 32 ký tự, bảng kê chi tiết 5 bậc/3 giá, VAT `8%`, số tiền bằng chữ, khung Chữ ký số `Signature Valid` (GMT+7) và mã VietQR.

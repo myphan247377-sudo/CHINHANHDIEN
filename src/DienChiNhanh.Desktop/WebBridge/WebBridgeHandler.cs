@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Windows;
 using DienChiNhanh.Core.Billing;
 using DienChiNhanh.Core.Entities;
+using DienChiNhanh.Core.Security;
 using DienChiNhanh.Data;
 using DienChiNhanh.Data.Models;
 using DienChiNhanh.Data.Services;
@@ -42,6 +43,12 @@ public sealed class WebBridgeHandler
     private readonly AuditService _auditService;
     private readonly AiAssistantService _aiAssistantService;
     private readonly MeterOcrService _meterOcrService;
+    private readonly ContractService _contractService;
+    private readonly InspectionService _inspectionService;
+    private readonly EInvoiceService _eInvoiceService;
+    private readonly VietQrPaymentService _vietQrPaymentService;
+    private readonly DebtCutoffService _debtCutoffService;
+    private readonly CustomerPortalService _customerPortalService;
     private readonly AppUpdateService _appUpdateService;
     private readonly IUserDialogService _dialogService;
     private readonly BranchApiClient _apiClient;
@@ -67,6 +74,12 @@ public sealed class WebBridgeHandler
         AuditService auditService,
         AiAssistantService aiAssistantService,
         MeterOcrService meterOcrService,
+        ContractService contractService,
+        InspectionService inspectionService,
+        EInvoiceService eInvoiceService,
+        VietQrPaymentService vietQrPaymentService,
+        DebtCutoffService debtCutoffService,
+        CustomerPortalService customerPortalService,
         AppUpdateService appUpdateService,
         IUserDialogService dialogService,
         BranchApiClient apiClient)
@@ -84,6 +97,12 @@ public sealed class WebBridgeHandler
         _auditService = auditService;
         _aiAssistantService = aiAssistantService;
         _meterOcrService = meterOcrService;
+        _contractService = contractService;
+        _inspectionService = inspectionService;
+        _eInvoiceService = eInvoiceService;
+        _vietQrPaymentService = vietQrPaymentService;
+        _debtCutoffService = debtCutoffService;
+        _customerPortalService = customerPortalService;
         _appUpdateService = appUpdateService;
         _dialogService = dialogService;
         _apiClient = apiClient;
@@ -753,7 +772,7 @@ public sealed class WebBridgeHandler
 
             case "tariffs.save":
             {
-                var actor = RequireRoles(UserRole.Admin, UserRole.BillingClerk);
+                var actor = RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector);
                 var id = GetNullableInt(p, "id");
                 var effectiveYear = GetInt(p, "effectiveYear");
                 var effectiveMonth = GetInt(p, "effectiveMonth");
@@ -1130,6 +1149,327 @@ public sealed class WebBridgeHandler
                 return new { ok = true };
             }
 
+            case "stage5.getCatalog":
+                RequireAuthenticated();
+                return IsApiMode
+                    ? await _apiClient.GetCatalogAsync()
+                    : await _contractService.GetCatalogAsync();
+
+            case "contracts.list":
+            {
+                RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk, UserRole.Cashier, UserRole.BranchDirector);
+                var search = GetString(p, "searchText");
+                return IsApiMode
+                    ? await _apiClient.GetContractsAsync(search)
+                    : await _contractService.GetContractsAsync(search);
+            }
+
+            case "contracts.save":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector);
+                var req = DeserializeParams<SaveContractRequest>(p);
+                if (IsApiMode) return await _apiClient.SaveContractAsync(req);
+
+                var saved = await _contractService.SaveContractAsync(req);
+                await LogActorAsync(actor, "Contract.Save", "ElectricityContract", saved.ContractNumber,
+                    $"Lưu hợp đồng {saved.ContractNumber} ({saved.HouseholdCount} hộ).");
+                return saved;
+            }
+
+            case "meters.expiring":
+            {
+                RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk, UserRole.Cashier, UserRole.BranchDirector);
+                var days = GetNullableInt(p, "withinDays") ?? 30;
+                return IsApiMode
+                    ? await _apiClient.GetExpiringMetersAsync(days)
+                    : await _contractService.GetMetersExpiringCalibrationAsync(days);
+            }
+
+            case "readings.saveAdvanced":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader);
+                var req = DeserializeParams<SaveAdvancedReadingRequest>(p);
+                if (IsApiMode) return await _apiClient.SaveAdvancedReadingAsync(req);
+
+                var saved = await _inspectionService.SaveAdvancedReadingAsync(req);
+                await LogActorAsync(actor, "Reading.SaveAdvanced", "MeterReading", $"{req.MeterId}:{PeriodHelper.FormatPeriod(req.Year, req.Month)}",
+                    $"Ghi chỉ số nâng cao {saved.OldIndex} -> {saved.NewIndex} ({saved.ConsumptionKwh} kWh).");
+                return new
+                {
+                    readingId = saved.Id,
+                    consumptionKwh = saved.ConsumptionKwh,
+                    approvalStatus = saved.ApprovalStatus,
+                    anomalyReason = saved.AnomalyReason,
+                    deviationPercent = saved.DeviationPercent
+                };
+            }
+
+            case "readings.syncAmr":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk);
+                var year = GetInt(p, "year");
+                var month = GetInt(p, "month");
+                var routeId = GetNullableInt(p, "readingRouteId");
+                if (IsApiMode) return await _apiClient.SyncAmrReadingsAsync(year, month, routeId);
+
+                var res = await _inspectionService.SyncAmrReadingsAsync(year, month, routeId);
+                await LogActorAsync(actor, "Reading.SyncAmr", "BillingPeriod", PeriodHelper.FormatPeriod(year, month),
+                    $"Đồng bộ AMR: lưu {res.SavedCount}, bất thường {res.AnomalyCount}.");
+                return res;
+            }
+
+            case "readings.anomalies":
+            {
+                RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk, UserRole.BranchDirector);
+                var year = GetInt(p, "year");
+                var month = GetInt(p, "month");
+                return IsApiMode
+                    ? await _apiClient.GetAnomaliesAsync(year, month)
+                    : await _inspectionService.GetAnomaliesAsync(year, month);
+            }
+
+            case "readings.createInspection":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk);
+                var req = DeserializeParams<CreateInspectionTicketRequest>(p);
+                if (IsApiMode) return await _apiClient.CreateInspectionTicketAsync(req);
+
+                var ticket = await _inspectionService.CreateInspectionTicketAsync(req);
+                await LogActorAsync(actor, "Inspection.Create", "InspectionTicket", ticket.TicketCode,
+                    $"Lập phiếu phúc tra {ticket.TicketCode} cho chỉ số ID={req.MeterReadingId}.");
+                return ticket;
+            }
+
+            case "readings.approve":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector);
+                var readingId = GetInt(p, "readingId");
+                var confirmed = GetNullableInt(p, "confirmedNewIndex");
+                var findings = GetString(p, "fieldFindings");
+                var isRollover = p.TryGetProperty("isRollover", out var rProp) && (rProp.ValueKind == JsonValueKind.True || rProp.ValueKind == JsonValueKind.False)
+                    ? rProp.GetBoolean()
+                    : (bool?)null;
+                var req = new ApproveReadingRequest(readingId, actor.Username, confirmed, findings, null, isRollover);
+                if (IsApiMode) return await _apiClient.ApproveReadingAsync(req);
+
+                var approved = await _inspectionService.ApproveReadingAsync(req);
+                await LogActorAsync(actor, "Reading.Approve", "MeterReading", readingId.ToString(),
+                    $"Phê duyệt chỉ số ID={readingId} ({approved.ConsumptionKwh} kWh).");
+                return new { readingId = approved.Id, consumptionKwh = approved.ConsumptionKwh, approvalStatus = approved.ApprovalStatus };
+            }
+
+            case "einvoice.runDraft":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.BillingClerk);
+                var req = DeserializeParams<RunDraftBillingRequest>(p);
+                if (IsApiMode) return await _apiClient.RunDraftBillingAsync(req);
+
+                var res = await _eInvoiceService.RunDraftBillingAsync(req);
+                await LogActorAsync(actor, "Billing.RunDraft", "BillingPeriod", PeriodHelper.FormatPeriod(req.Year, req.Month),
+                    $"Chạy tính hóa đơn nháp: tạo {res.CreatedCount}, bỏ qua {res.SkippedCount}.");
+                return res;
+            }
+
+            case "einvoice.publish":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.BillingClerk);
+                var req = DeserializeParams<PublishEInvoicesRequest>(p);
+                if (IsApiMode) return await _apiClient.PublishEInvoicesAsync(req);
+
+                var res = await _eInvoiceService.PublishEInvoicesAsync(req);
+                await LogActorAsync(actor, "Billing.Publish", "BillingPeriod", PeriodHelper.FormatPeriod(req.Year, req.Month),
+                    $"Phát hành HĐĐT CQT: thành công {res.PublishedCount}, chờ mã {res.PendingTaxCodeCount}.");
+                return res;
+            }
+
+            case "einvoice.retryTax":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.BillingClerk);
+                var year = GetInt(p, "year");
+                var month = GetInt(p, "month");
+                if (IsApiMode) return await _apiClient.RetryPendingTaxCodesAsync(year, month);
+
+                var res = await _eInvoiceService.RetryPendingTaxCodesAsync(year, month);
+                await LogActorAsync(actor, "Billing.RetryTax", "BillingPeriod", PeriodHelper.FormatPeriod(year, month),
+                    $"Retry cấp mã CQT: thành công {res.PublishedCount}.");
+                return res;
+            }
+
+            case "einvoice.adjust":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.BillingClerk);
+                var req = DeserializeParams<CreateAdjustmentInvoiceRequest>(p);
+                if (IsApiMode) return await _apiClient.AdjustInvoiceAsync(req);
+
+                var res = await _eInvoiceService.CreateAdjustmentInvoiceAsync(req);
+                await LogActorAsync(actor, "Invoice.Adjust", "Invoice", res.InvoiceNumber,
+                    $"Lập hóa đơn điều chỉnh/thay thế {res.InvoiceNumber} từ HĐ ID={req.OriginalInvoiceId}.");
+                return res;
+            }
+
+            case "einvoice.getXml":
+            {
+                RequireAuthenticated();
+                var invoiceId = GetInt(p, "invoiceId");
+                var xml = IsApiMode
+                    ? await _apiClient.GetInvoiceXmlAsync(invoiceId)
+                    : await _eInvoiceService.GetInvoiceXmlAsync(invoiceId)
+                        ?? throw new DomainValidationException("Không tìm thấy hóa đơn cần xuất XML.");
+                return new { xml };
+            }
+
+            case "payments.createQr":
+            {
+                RequireAuthenticated();
+                var invoiceId = GetInt(p, "invoiceId");
+                return IsApiMode
+                    ? await _apiClient.CreateDynamicQrAsync(invoiceId)
+                    : await _vietQrPaymentService.CreateDynamicQrAsync(invoiceId);
+            }
+
+            case "payments.simulateVietQr":
+            {
+                var actor = RequireAuthenticated();
+                var invoiceId = GetInt(p, "invoiceId");
+                if (IsApiMode) return await _apiClient.SimulateVietQrPayAsync(invoiceId);
+
+                const string sandboxSecret = "DienChiNhanh-VietQR-HMAC-Secret-2026!";
+                var qr = await _vietQrPaymentService.CreateDynamicQrAsync(invoiceId);
+                var signature = HmacHelper.ComputeSha256Hex($"{qr.BankReferenceCode}|{qr.InvoiceId}|{qr.AmountVnd}", sandboxSecret);
+                var res = await _vietQrPaymentService.ProcessBankWebhookAsync(
+                    new BankWebhookRequest(qr.BankReferenceCode, qr.InvoiceId, qr.AmountVnd, "Giả lập thanh toán VietQR từ Desktop"),
+                    signature,
+                    sandboxSecret);
+                if (res.StatusCode == 200)
+                {
+                    await LogActorAsync(actor, "Payment.VietQrSandbox", "Invoice", qr.InvoiceNumber, res.Message);
+                }
+                return res;
+            }
+
+            case "payments.reconcile":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.Cashier);
+                var rows = p.TryGetProperty("rows", out var rowsEl)
+                    ? JsonSerializer.Deserialize<List<BankStatementRow>>(rowsEl.GetRawText(), JsonOptions) ?? []
+                    : [];
+                if (IsApiMode) return await _apiClient.ReconcileBankStatementAsync(rows);
+
+                var res = await _vietQrPaymentService.ReconcileBankStatementAsync(rows);
+                await LogActorAsync(actor, "Payment.Reconcile", "Payment", DateTime.Now.ToString("yyyyMMdd"),
+                    $"Đối soát sao kê: khớp {res.MatchedCount}, lệch {res.MismatchCount}.");
+                return res;
+            }
+
+            case "cutoffs.list":
+            {
+                RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk, UserRole.Cashier, UserRole.BranchDirector);
+                var statusRaw = GetString(p, "status");
+                CutoffOrderStatus? status = !string.IsNullOrWhiteSpace(statusRaw) && Enum.TryParse<CutoffOrderStatus>(statusRaw, true, out var parsed)
+                    ? parsed
+                    : null;
+                return IsApiMode
+                    ? await _apiClient.GetCutoffOrdersAsync(status)
+                    : await _debtCutoffService.GetCutoffOrdersAsync(status);
+            }
+
+            case "cutoffs.scanOverdue":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.Cashier, UserRole.BillingClerk);
+                if (IsApiMode) return await _apiClient.ScanOverdueAsync();
+
+                var res = await _debtCutoffService.ScanOverdueAndRemindAsync();
+                await LogActorAsync(actor, "Debt.ScanOverdue", "Invoice", DateTime.Now.ToString("yyyyMMdd"),
+                    $"Quét quá hạn: đánh dấu {res.MarkedOverdueCount}, nhắc lần 1: {res.Reminder1SentCount}, nhắc lần 2: {res.Reminder2SentCount}.");
+                return res;
+            }
+
+            case "cutoffs.propose":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.BillingClerk);
+                var invoiceId = GetInt(p, "invoiceId");
+                var note = GetString(p, "note");
+                if (IsApiMode) return await _apiClient.ProposeCutoffAsync(invoiceId, note);
+
+                var res = await _debtCutoffService.ProposeCutoffAsync(new ProposeCutoffRequest(invoiceId, actor.Username, note));
+                await LogActorAsync(actor, "Cutoff.Propose", "CutoffOrder", res.OrderCode, $"Đề xuất cắt điện {res.OrderCode}.");
+                return res;
+            }
+
+            case "cutoffs.approve":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.BranchDirector);
+                var orderId = GetInt(p, "orderId");
+                if (IsApiMode) return await _apiClient.ApproveCutoffAsync(orderId);
+
+                var res = await _debtCutoffService.ApproveCutoffAsync(orderId, actor.Username);
+                await LogActorAsync(actor, "Cutoff.Approve", "CutoffOrder", res.OrderCode, $"Duyệt lệnh cắt điện {res.OrderCode}.");
+                return res;
+            }
+
+            case "cutoffs.execute":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader);
+                var orderId = GetInt(p, "orderId");
+                var sealCode = GetString(p, "sealCode");
+                if (IsApiMode) return await _apiClient.ExecuteCutoffAsync(orderId, sealCode);
+
+                var res = await _debtCutoffService.ExecuteCutoffAsync(new ExecuteCutoffRequest(orderId, actor.Username, sealCode));
+                await LogActorAsync(actor, "Cutoff.Execute", "CutoffOrder", orderId.ToString(), res.Message);
+                return res;
+            }
+
+            case "cutoffs.reconnect":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader);
+                var orderId = GetInt(p, "orderId");
+                if (IsApiMode) return await _apiClient.ReconnectCutoffAsync(orderId);
+
+                var res = await _debtCutoffService.ExecuteReconnectAsync(orderId, actor.Username);
+                await LogActorAsync(actor, "Cutoff.Reconnect", "CutoffOrder", res.OrderCode, $"Đóng điện trở lại theo lệnh {res.OrderCode}.");
+                return res;
+            }
+
+            case "reports.vatAging":
+            {
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.Cashier, UserRole.BranchDirector);
+                var year = GetInt(p, "year");
+                var month = GetInt(p, "month");
+                return IsApiMode
+                    ? await _apiClient.GetVatAndDebtAgingReportAsync(year, month)
+                    : await _customerPortalService.GetVatAndDebtAgingReportAsync(year, month);
+            }
+
+            case "notifications.list":
+            {
+                RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk, UserRole.Cashier, UserRole.BranchDirector);
+                var customerId = GetNullableInt(p, "customerId");
+                var limit = GetNullableInt(p, "limit") ?? 100;
+                return IsApiMode
+                    ? await _apiClient.GetNotificationsAsync(customerId, limit)
+                    : await _customerPortalService.GetNotificationsAsync(customerId, limit);
+            }
+
+            case "portalRequests.list":
+            {
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector);
+                return IsApiMode
+                    ? await _apiClient.GetPortalRequestsAsync()
+                    : await _customerPortalService.GetRequestsAsync();
+            }
+
+            case "portalRequests.resolve":
+            {
+                var actor = RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector);
+                var requestId = GetInt(p, "requestId");
+                var responseNote = GetString(p, "responseNote") ?? string.Empty;
+                if (IsApiMode) return await _apiClient.ResolvePortalRequestAsync(requestId, responseNote);
+
+                var resolved = await _customerPortalService.ResolveRequestAsync(requestId, responseNote);
+                await LogActorAsync(actor, "PortalRequest.Resolve", "CustomerRequest", resolved.RequestCode, $"Xử lý yêu cầu {resolved.RequestCode}.");
+                return resolved;
+            }
+
             default:
                 throw new DomainValidationException($"Phương thức RPC không được hỗ trợ: {method}");
         }
@@ -1169,8 +1509,10 @@ public sealed class WebBridgeHandler
     {
         UserRole.Admin => "Quản trị viên",
         UserRole.MeterReader => "NV Ghi điện",
-        UserRole.BillingClerk => "NV Lập hóa đơn",
+        UserRole.BillingClerk => "NV Kinh doanh",
         UserRole.Cashier => "Thu ngân",
+        UserRole.BranchDirector => "Giám đốc Chi nhánh",
+        UserRole.Customer => "Khách hàng",
         _ => role.ToString()
     };
 

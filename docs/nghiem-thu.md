@@ -1,63 +1,74 @@
-# Biên bản Nghiệm thu & Truy vết Yêu cầu – Điện Chi Nhánh
+# Biên bản Nghiệm thu & Truy vết Yêu cầu – Electricity bill ProMax (`DienChiNhanh v5.0.0`)
 
-## 1. Kết quả kiểm tra tự động đã quan sát
+> **Nguyên tắc trung thực:** Tài liệu này ghi nhận kết quả kiểm thử tự động & đóng gói thực tế chạy sau khi hoàn tất trọn vẹn Giai đoạn 5 (`GĐ5.0` → `GĐ5.6` – `v5.0.0`) trên SQL Server `.\SQLEXPRESS`. Phần 3 là checklist thao tác UI thủ công dành cho người dùng kiểm tra trực quan trên Windows.
 
-Tất cả các lệnh dưới đây được chạy trực tiếp tại thư mục gốc `E:\30.my\DienChiNhanh` với `.NET SDK 10.0.404` và **Microsoft SQL Server** thật (`build-exe.ps1`):
+---
 
-| Lệnh đã chạy | Kết quả quan sát thực tế |
+## Phần 1. Kết quả kiểm thử & đóng gói đã quan sát (`v5.0.0`)
+
+| Lệnh đã chạy (`.NET 10.0.404` + Node `v24.15.0` + `.\SQLEXPRESS`) | Kết quả quan sát thực tế |
 |---|---|
-| `npm run build` (`src/DienChiNhanh.WebUI`) | Đóng gói giao diện React/Tailwind vào 1 tệp `Assets/webui/index.html` (`466.96 kB`) |
+| `npm run build` (`tsc -b && vite build` trong `build-release.ps1`) | Thoát mã `0`, sinh `src/DienChiNhanh.Desktop/Assets/webui/index.html` (`565.39 kB`, `gzip: 138.78 kB`) |
 | `dotnet build DienChiNhanh.sln -c Release` | `Build succeeded. 0 Warning(s), 0 Error(s)` |
-| `dotnet test DienChiNhanh.sln -c Release --no-build --verbosity normal` | `Total: 49, Passed: 49, Failed: 0, Skipped: 0` (chạy trên SQL Server thật qua tất cả 4 giai đoạn) |
-| `build-release.ps1` | Xuất bản `DienChiNhanh.Desktop.exe` (`win-x64`), `DienChiNhanh.Api.exe` (`win-x64`) và `SHA256SUMS.txt` tại `artifacts/release/` |
+| `dotnet test DienChiNhanh.sln -c Release --no-build --verbosity normal` | **`Total: 73, Passed: 73, Failed: 0, Skipped: 0`** (`21.2719 Seconds`) |
+| `build-release.ps1` (`artifacts/release/`) | `DienChiNhanh.Desktop.exe` (`72.566.365` bytes, SHA-256 `aff70dba2616bc78b09d509a008f6322910dbabd26252cee16f979ba4ea46311`), `DienChiNhanh.Api.exe` (`57.267.787` bytes, SHA-256 `573cceb5665ce6df68ed9ea72e0f70667e0bba22a3cf7fdab9d834f89d597ab6`), `SHA256SUMS.txt` (`180` bytes) |
+| Kiểm tra CSDL test tạm sau chạy (`sqlcmd`) | `(0 rows affected)` – không còn tồn đọng `DienChiNhanh_Test_*` |
 
 ---
 
-## 2. Bảng truy vết: Yêu cầu → Màn hình → Kiểm thử → Kết quả
+## Phần 2. Ma trận Truy vết & Nghiệm thu theo `N1.docx` (Giai đoạn 5)
 
-> **Nguyên tắc ghi nhận:** Các dòng dùng kiểm thử xUnit hoặc build/publish phản ánh đúng kết quả đã chạy trên SQL Server thật. Các thao tác **tương tác giao diện WebView2 và hộp thoại in `PrintDialog`** được kiểm tra khởi động tự động (`ALIVE=True`) và liệt kê trong mục 4 để kiểm tra thủ công đầy đủ trên Windows.
+### 2.1. Truy vết 18 Yêu cầu chức năng (`FR-01` → `FR-18`)
+| Mã FR | Tên yêu cầu | Hiện thực kỹ thuật `v5.0.0` | Trạng thái |
+|---|---|---|---|
+| `FR-01` | Quản lý hồ sơ KH (`PE...`, CCCD/MST, SĐT, Email, xóa mềm) | `Customer` + `CustomerCategory` + `CustomerMeterService` + `/api/v1/customers` + `CustomersView` | **Đạt** |
+| `FR-02` | Quản lý HĐMBĐ & số hộ dùng chung ($N_{\text{hộ}} \ge 1$) | `ElectricityContract` + `ContractService` + `CK_ElectricityContracts_HouseholdCount` + `Stage5OperationsView` | **Đạt** |
+| `FR-03` | Áp tỷ lệ đa mục đích sử dụng (tổng `= 100%`) | `ContractPurpose` + `ContractService.SaveContractAsync` + `TariffCalculator.CalculateAdvanced` | **Đạt** |
+| `FR-04` | Quản lý công tơ & cảnh báo hạn kiểm định (`<30` ngày) | `Meter` (`DialDigits`, `Multiplier`, `CalibrationDueDate`, `IsAmr`) + `/api/v1/meters/expiring` | **Đạt** |
+| `FR-05` | Treo tháo & thay công tơ giữa kỳ (gộp đoạn, niêm chì) | `MeterReplacement` + `CustomerMeterService.ReplaceMeterAsync` + `CarryoverKwh` | **Đạt** |
+| `FR-06` | Đồng bộ chỉ số đo xa AMR/AMI | `InspectionService.SyncAmrReadingsAsync` + `POST /api/v1/readings/sync-amr` + nút AMR | **Đạt** |
+| `FR-07` | Ghi chỉ số kèm ảnh chụp OCR & nhập lô CSV/Batch | `MeterOcrService` + `InspectionService.SyncOfflineBatchAsync` + `POST /api/v1/readings/batch` | **Đạt** |
+| `FR-08` | Cảnh báo `±30%` / `SL=0` / giảm & Phiếu phúc tra chặn tính tiền | `sp_PhatHienBatThuongChiSo` + `InspectionTicket` + `InvoiceService` & `EInvoiceService` chặn khi `AnomalyWarning` | **Đạt** |
+| `FR-09` | Quản lý biểu giá động (`2892/QĐ-BCT` 5 bậc, `1279/QĐ-BCT` 6 bậc, `963/QĐ-BCT` 3 giá, VAT 8%) | Seed đủ `1279/QĐ-BCT` & `2892/QĐ-BCT` + `TariffGroup` + `/api/v1/tariffs/versions` | **Đạt** |
+| `FR-10` | Tính tiền chính xác & 5 ngoại lệ (quay vòng, đa hộ, Pro-rata, tách kỳ, đa MĐ) | `TariffCalculator` (`CalculateConsumption`, `CalculateResidentialTiered`, `CalculateThreeTimeSlot`, `CalculateFlatRate`, `CalculateAdvanced`) | **Đạt** |
+| `FR-11` | Ký số XML NĐ 123 & cấp mã CQT (hỗ trợ `CHO_CAP_MA` + Retry) | `EInvoiceService` (`PublishEInvoicesAsync`, `RetryPendingTaxCodesAsync`, `<MCCQT>`, `InvoiceDocumentBuilder`) | **Đạt** |
+| `FR-12` | Điều chỉnh / thay thế HĐĐT sai sót | `EInvoiceService.CreateAdjustmentInvoiceAsync` + `POST /api/v1/invoices/{id}/adjust` | **Đạt** |
+| `FR-13` | Thu tại quầy & VietQR Webhook (`HMAC-SHA256`, Idempotency) | `VietQrPaymentService` + `HmacHelper` + `UX_ThanhToan_Ref` + `/api/v1/payments/{create-qr,webhook,counter}` | **Đạt** |
+| `FR-14` | Đối soát sao kê ngân hàng cuối ngày | `VietQrPaymentService.ReconcileBankStatementAsync` + `POST /api/v1/payments/reconcile` | **Đạt** |
+| `FR-15` | Nhắc nợ (5/10 ngày) & Lệnh ngừng (`>15` ngày) / tái lập (`<=24h`) | `DebtCutoffService` (`ScanOverdueAndRemindAsync`, `ProposeCutoffAsync`, `Approve`, `Execute`, `ExecuteReconnect`) | **Đạt** |
+| `FR-16` | Thông báo đa kênh & Cổng KH `/portal` (biểu đồ, VietQR, ước tính 5 bậc) | `NotificationLog` + `CustomerPortalService` + `PortalHtml.cs` + `/api/v1/portal/*` | **Đạt** |
+| `FR-17` | Báo cáo Dashboard, Doanh thu, VAT, Tuổi nợ | `DashboardService` + `CustomerPortalService.GetVatAndDebtAgingReportAsync` + `ReportsView` | **Đạt** |
+| `FR-18` | Phân quyền 6 vai trò RBAC, Lockout 423, Audit Log trước–sau | `UserRole` (`Admin`..`Customer`) + `AuthService` (lockout 5 lần -> `423`) + `AuditService.LogWithDiffAsync` | **Đạt** |
 
-| Mã | Yêu cầu nghiệp vụ | Màn hình (`WebUI` / `WPF`) | Kiểm thử tự động (`tests/DienChiNhanh.Tests`) | Kết quả tầng nghiệp vụ/DB | Trạng thái UI/In tương tác |
-|---|---|---|---|---|---|
-| `FR-01` | Thêm, sửa, tìm hộ & công tơ (mã, tên, sê-ri duy nhất) | `CustomersView` | `WorkflowIntegrationTests` (tạo `KH010`, sửa tên `KH001`), `CustomerMeterService` | Đạt (SQL Server) | Cần kiểm tra thủ công trên Windows |
-| `FR-02` | Ngừng sử dụng thay xóa khi có lịch sử | `CustomersView` | `WorkflowIntegrationTests.ReportService_WithOnePaidAndOneUnpaidInvoice_...` | Đạt (SQL Server) | Cần kiểm tra thủ công trên Windows |
-| `FR-03` | Phiên bản giá đầu tháng, chặn trùng ngày | `TariffsView` | `WorkflowIntegrationTests.SnapshotAndTariffLock_...` | Đạt (SQL Server) | Cần kiểm tra thủ công trên Windows |
-| `FR-04` | Khóa sửa biểu giá đã phát hành hóa đơn | `TariffsView` | `WorkflowIntegrationTests.SnapshotAndTariffLock_...` | Đạt (SQL Server) | Cần kiểm tra thủ công trên Windows |
-| `FR-05` | Chỉ số cũ: kỳ đầu từ `InitialIndex`, kỳ sau từ kỳ trước đã phát hành; thiếu kỳ báo chính xác kỳ thiếu | `ReadingsView` | `InvoiceIntegrationTests` (`KH001` 1250), `WorkflowIntegrationTests.SaveDraftReading_MissingOrDraftPreviousPeriod_...` | Đạt (SQL Server) | Cần kiểm tra thủ công trên Windows |
-| `FR-06` | Lưu nháp (1 bản ghi/công tơ/kỳ), chặn mới < cũ, cấm sửa sau phát hành | `ReadingsView` | `TariffCalculatorTests` (âm), `InvoiceIntegrationTests` (`Status = Issued`), `ReadingService` | Đạt (SQL Server) | Cần kiểm tra thủ công trên Windows |
-| `FR-07` | Chọn giá `EffectiveFrom <= đầu kỳ`; thiếu giá giữ nháp & nêu lý do | `InvoicesView` | `WorkflowIntegrationTests.PreviewAndIssue_MissingApplicableTariff_...` | Đạt (SQL Server) | Cần kiểm tra thủ công trên Windows |
-| `FR-08` | Xem trước theo bậc dùng chung `TariffCalculator`, khớp bảng 9 mốc & làm tròn `0,5 đ` | `InvoicesView` | `TariffCalculatorTests` (22 unit test: 9 mốc `0..125`, `0,5`/`2,5`, biểu lỗi) | Đạt (Unit Test) | Cần kiểm tra thủ công trên Windows |
-| `FR-09` | Phát hành trong 1 transaction (snapshot + khóa chỉ số), chống trùng, rollback & phát hành hàng loạt | `InvoicesView` | `InvoiceIntegrationTests` (4 test) + `WorkflowIntegrationTests` + `Stage1FeatureTests` (`IssueAllDraftsInPeriodAsync`) | Đạt (SQL Server) | Cần kiểm tra thủ công trên Windows |
-| `FR-10` | Thu toàn bộ (kể cả `0 đ`), tối đa 1 lần thu, chặn thu trùng | `InvoicesView` | `WorkflowIntegrationTests.Payment_RecordTwiceAndZeroVndInvoice_...` | Đạt (SQL Server) | Cần kiểm tra thủ công trên Windows |
-| `FR-11` | Tổng quan (biểu đồ 6 kỳ, cảnh báo bất thường) & Báo cáo đối chiếu + xuất CSV Excel | `DashboardView`, `ReportsView` | `WorkflowIntegrationTests.ReportService_...` + `Stage1FeatureTests.DashboardService_GetOverviewAsync_...` | Đạt (SQL Server) | Cần kiểm tra thủ công trên Windows |
-| `FR-12` | Xem trước & In phiếu A4 `"PHIẾU TIỀN ĐIỆN MÔ PHỎNG"` kèm mã VietQR minh họa qua `PrintDialog` | `InvoicePrintPreviewWindow` | Biên dịch thành công trong `DienChiNhanh.Desktop` (Release `win-x64`) | Đã build & publish | Cần mở cửa sổ in & xuất thử PDF trên Windows |
-| `FR-13` | Phân quyền RBAC 4 vai trò, Audit Log, khách hàng Sinh hoạt / Kinh doanh, đổi công tơ giữa kỳ, nhập CSV hàng loạt & 3 phương thức thu tiền | `LoginView`, `AdminView`, `ReplaceMeterModal`, `ReadingsView`, `InvoicesView` | `Stage2FeatureTests` (5 test tích hợp SQL Server) | Đạt (SQL Server) | Cần kiểm tra thủ công trên Windows |
-| `FR-14` | Chống ghi đè đồng thời `RowVersion` (`HTTP 409`), Web API JWT + SignalR `/hubs/branch`, chế độ kép Client & Cổng tra cứu `/portal` | `DbSettingsModal`, `Sidebar`, `App`, `/portal` | `Stage3ApiAndConcurrencyTests` (5 test tích hợp SQL Server + WebApplicationFactory + SignalR) | Đạt (SQL Server) | Đã smoke test Desktop + API |
-| `FR-15` | Trợ lý AI Insights tiếng Việt, Quét ảnh công tơ AI/OCR kèm phát hiện bất thường & Kiểm tra cập nhật GitHub Releases + SHA-256 | `AiAssistantView`, `ReadingsView`, `UpdateModal` | `Stage4AiAndUpdateTests` (6 test AI/OCR/API/SemVer/SHA-256) | Đạt (SQL Server + Unit) | Đã smoke test Desktop v4 + API v4 |
+### 2.2. Bộ 20 Ca kiểm thử chuẩn theo Bảng 5.1 báo cáo `N1.docx`
+| Mã TC | UC | Kịch bản kiểm thử | Kiểm thử tự động xác nhận (`v5.0.0`) | Trạng thái |
+|---|---|---|---|---|
+| `TC01` | `UC01` | Sai mật khẩu 5 lần liên tiếp | `Stage5WorkflowAndApiTests.TC01_LoginLockout_FiveWrongAttemptsReturns423_AndRefreshTokenWorks` (`423` + AuditLog + Refresh) | **Đạt** |
+| `TC02` | `UC01` | Kiểm tra phân quyền RBAC chéo | `Stage5WorkflowAndApiTests.TC02_RbacMatrix_EnforcesSixRolesAcrossV1Endpoints` (`403` / `200`) | **Đạt** |
+| `TC03` | `UC06` | HĐ đa mục đích tổng `% ≠ 100%` | `Stage5TariffAndSchemaTests.TC03_Core_*` & `Stage5WorkflowAndApiTests.TC03_MultiPurposeContract_Requires100PercentSum` | **Đạt** |
+| `TC04` | `UC05` | Đồng bộ lô chỉ số không trùng | `Stage5WorkflowAndApiTests.TC04_And_TC20_OfflineBatchSync_IsIdempotentFast_AndSqlInjectionSafe` | **Đạt** |
+| `TC05` | `UC05` | Chỉ số mới `<` cũ (không quay vòng) | `Stage5TariffAndSchemaTests.TC05_DecreasingIndexWithoutRollover_ThrowsDomainValidation` | **Đạt** |
+| `TC06` | `UC07` | Cảnh báo bất thường tăng `>= +30%` | `Stage5WorkflowAndApiTests.TC06_And_TC07_AnomalyOver30Percent_BlocksBillingUntilInspectedAndApproved` + SP `sp_PhatHienBatThuongChiSo` | **Đạt** |
+| `TC07` | `UC07` | Chốt duyệt chỉ số sau phúc tra | `Stage5WorkflowAndApiTests.TC06_And_TC07_AnomalyOver30Percent_BlocksBillingUntilInspectedAndApproved` | **Đạt** |
+| `TC08` | `UC14` | Sinh hoạt 5 bậc – 1 hộ (`VD1` – `PE01001289`) | `Stage5TariffAndSchemaTests.TC08_VD1_Residential5Tier_1Household_350Kwh_Matches921348` (`921.348 đ`) | **Đạt** |
+| `TC09` | `UC14` | Sinh hoạt 5 bậc – 2 hộ (`VD2` – `PE01001290`) | `Stage5TariffAndSchemaTests.TC09_VD2_Residential5Tier_2Households_480Kwh_Matches1155082` (`1.155.082 đ`) | **Đạt** |
+| `TC10` | `UC14` | Sinh hoạt kỳ lẻ 15/30 ngày (Pro-rata) | `Stage5TariffAndSchemaTests.TC10_ResidentialProRata_15Of30Days_210Kwh_Matches576137` (`576.137 đ`) | **Đạt** |
+| `TC11` | `UC14` | Hộ tiêu thụ `0 kWh` | `Stage5TariffAndSchemaTests.TC11_ResidentialZeroKwh_ReturnsZeroWithoutError` (`0 đ`) | **Đạt** |
+| `TC12` | `UC14` | Quay vòng 5 số + Thay CT giữa kỳ (`VD4`) | `Stage5TariffAndSchemaTests.TC12_VD4_Rollover5DigitsPlusMeterReplacement_450Kwh_Matches1264248` (`1.264.248 đ`) | **Đạt** |
+| `TC13` | `UC14` | Tách kỳ đổi giá `1279/QĐ-BCT` → `2892/QĐ-BCT` (`VD5`) | `Stage5TariffAndSchemaTests.TC13_VD5_MidPeriodTariffSplit_Qd1279ToQd2892_465Kwh_Matches1355141` (`1.355.141 đ`) | **Đạt** |
+| `TC14` | `UC14` | Kinh doanh hạ áp 3 khung giờ (`VD3` – `PE01001295`) | `Stage5TariffAndSchemaTests.TC14_VD3_BusinessLowVoltageThreeTimeSlots_Matches6443496` (`6.443.496 đ`) | **Đạt** |
+| `TC15` | `UC14` | Cổng Thuế mất kết nối khi ký số (`CHO_CAP_MA` + Retry) | `Stage5WorkflowAndApiTests.TC15_To_TC18_EInvoiceTaxRetry_NoDuplicateOriginal_VietQrWebhookAndReconcile` (`<MCCQT>`) | **Đạt** |
+| `TC16` | `UC14` | Chống xuất trùng hóa đơn gốc cùng kỳ (`UX_HoaDon_Goc`) | `Stage5WorkflowAndApiTests.TC15_To_TC18_EInvoiceTaxRetry_NoDuplicateOriginal_VietQrWebhookAndReconcile` | **Đạt** |
+| `TC17` | `UC04` | Webhook VietQR hợp lệ gạch nợ (HMAC-SHA256) | `Stage5WorkflowAndApiTests.TC15_To_TC18_EInvoiceTaxRetry_NoDuplicateOriginal_VietQrWebhookAndReconcile` (`200` / `401`) | **Đạt** |
+| `TC18` | `UC04` | Webhook gửi trùng lần 2 (`409` Idempotency) + Đối soát | `Stage5WorkflowAndApiTests.TC15_To_TC18_EInvoiceTaxRetry_NoDuplicateOriginal_VietQrWebhookAndReconcile` (`409` + Reconcile) | **Đạt** |
+| `TC19` | `UC09` | Tự hủy lệnh cắt điện khi KH vừa nộp VietQR | `Stage5WorkflowAndApiTests.TC19_CutoffOrder_AutoCancelsWhenPaidViaVietQr_AndPortalEndpointsWork` | **Đạt** |
+| `TC20` | `NFR` | Hiệu năng xử lý lô 10+ hộ (<5s) & chống SQLi | `Stage5WorkflowAndApiTests.TC04_And_TC20_OfflineBatchSync_IsIdempotentFast_AndSqlInjectionSafe` | **Đạt** |
 
 ---
 
-## 3. Phạm vi hoàn thiện & Điều kiện môi trường Windows
-
-- **Phạm vi đã hoàn thành (Giai đoạn 1–4):** Hỗ trợ đầy đủ phân quyền 4 vai trò + nhật ký `AuditLog`, biểu giá riêng cho **Sinh hoạt** và **Kinh doanh**, đổi công tơ giữa kỳ cộng dồn kWh, nhập/xuất CSV, in A4 + VietQR, Web API JWT + SignalR thời gian thực + cổng tra cứu `/portal`, kiểm soát xung đột `RowVersion`, Trợ lý AI Insights tiếng Việt + OCR ảnh công tơ phát hiện bất thường và hệ thống CI/CD GitHub Actions + kiểm tra cập nhật GitHub Releases kèm SHA-256. Một số nghiệp vụ chuyên sâu ngoài phạm vi đồ án (trả góp từng phần, hóa đơn điện tử có chữ ký số cơ quan thuế) chưa triển khai.
-- **Điều kiện Windows:** Yêu cầu Windows 10/11 (`x64`) có sẵn **Microsoft Edge WebView2 Runtime**. Bản `artifacts/release/DienChiNhanh.Desktop.exe` và `DienChiNhanh.Api.exe` đều là **single-file self-contained `win-x64`** nên không cần cài .NET Runtime.
-
----
-
-## 4. Danh sách thao tác kiểm tra thủ công trên Windows trước khi bảo vệ
-
-Khởi chạy từ `artifacts\publish\DienChiNhanh.Desktop.exe`:
-
-1. **Khởi động tức thì & Kết nối SQL Server:** Mở `DienChiNhanh.Desktop.exe` → cửa sổ hiện ngay lập tức với màn hình chờ mượt và tự chuyển vào **00. Tổng quan** sau khi kết nối SQL Server xong.
-2. **Thao tác bàn phím & Validation tại `2. Ghi điện`:**
-   - Chọn kỳ `01/2026`, tìm `KH001`, thử nhập `1200` (< `1250`) → hiện báo lỗi hợp lệ.
-   - Nhập `1375` → **Sản lượng tiêu thụ** hiển thị `125 kWh` → nhấn `Enter` để lưu nháp.
-3. **Xem trước, Phát hành & Snapshot tại `4. Hóa đơn & thu tiền`:**
-   - Nhấn **Xem trước / Lập hóa đơn** → đối chiếu 3 bậc (`50 × 2.000`, `50 × 2.500`, `25 × 3.000`), trước thuế `300.000 đ`, VAT `30.000 đ`, tổng `330.000 đ`.
-   - Nhấn **Phát hành hóa đơn** → xác nhận → nút Phát hành biến mất, mở nút **Thu tiền đủ** và **Xem & In phiếu A4**.
-4. **Tổng quan & Cảnh báo (`00. Tổng quan`):**
-   - Kiểm tra 4 thẻ KPI, biểu đồ 6 tháng (chuyển đổi qua lại *Doanh thu* / *Sản lượng kWh*), và bấm vào một dòng cảnh báo để kiểm tra chuyển màn hình.
-5. **Báo cáo & Xuất Excel (`5. Báo cáo`):**
-   - Kiểm tra số liệu tổng hợp, lọc *Đã thu* / *Chưa thu*, và bấm **Xuất Excel (CSV)** để mở thử bằng Excel không bị lỗi font tiếng Việt.
-6. **Xem trước & In A4 kèm mã QR (`InvoicePrintPreviewWindow`):**
-   - Bấm **Xem & In phiếu A4** → kiểm tra bố cục A4 có `"PHIẾU TIỀN ĐIỆN MÔ PHỎNG"` và khung **Thông tin chuyển khoản (VietQR minh họa)** → thử **In phiếu / Lưu PDF** qua `Microsoft Print to PDF`.
+## Phần 3. Checklist kiểm tra trực quan thủ công trên Windows (`v5.0.0`)
+1. Khởi chạy `artifacts/release/DienChiNhanh.Desktop.exe` ở cả chế độ `DirectSql` và `ApiServer + SignalR` (khi chạy `DienChiNhanh.Api.exe`).
+2. Đăng nhập thử cả 6 vai trò (`admin`, `giamdoc`, `nvkd01`, `ghidien`, `thungan`, `khachhang`), thử chủ đề **EVN Chính thức** và khóa tạm sau 5 lần nhập sai mật khẩu.
+3. Trong tab **Nghiệp vụ ProMax**, kiểm tra tạo hợp đồng đa mục đích (100%), đồng bộ AMR, phúc tra chỉ số bất thường `±30%`, phát hành HĐĐT NĐ 123 (thử giả lập CQT timeout -> Retry) và quét/phê duyệt lệnh cắt điện.
+4. Mở cửa sổ xem trước & in HĐĐT A4 (`1C26TĐL`, `Mã CQT`, số tiền bằng chữ, chữ ký số, VietQR) bằng `Microsoft Print to PDF`.
+5. Truy cập `http://localhost:5088/portal`: tra cứu `PE01001289`, xem biểu đồ sản lượng, ước tính 5 bậc `2892/QĐ-BCT`, tải XML/bản thể hiện A4, giả lập thanh toán VietQR Webhook và gửi yêu cầu trực tuyến.

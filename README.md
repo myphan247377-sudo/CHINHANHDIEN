@@ -1,90 +1,79 @@
-# Điện Chi Nhánh – Ứng dụng Quản lý & Tính tiền điện sinh hoạt (Mô phỏng đồ án)
+# Electricity bill ProMax (`DienChiNhanh`) – Hệ thống Quản lý & Tính tiền điện Chi nhánh
 
-Ứng dụng Windows desktop xây dựng bằng **C# / WPF (.NET 10 LTS) + Microsoft Edge WebView2 (React / TypeScript / Tailwind CSS)**, **EF Core 10 (Microsoft SQL Server)** và **xUnit**, mô phỏng quy trình nghiệp vụ khép kín tại một chi nhánh điện:
-`Quản lý hộ & công tơ` → `Ghi điện theo kỳ` → `Quản lý biểu giá bậc thang` → `Xem trước & Phát hành hóa đơn` → `Thu tiền` → `Báo cáo đối chiếu & In phiếu A4`.
+Ứng dụng quản lý và tính tiền điện tại chi nhánh điện lực, xây dựng trên nền tảng **C# / .NET 10 LTS**, **ASP.NET Core Web API + SignalR**, **EF Core 10 (Microsoft SQL Server)**, **React 19 + TypeScript + Tailwind CSS v4** nhúng trong **WPF + Microsoft Edge WebView2** và bộ kiểm thử **xUnit**.
 
-> **Lưu ý đồ án:** Toàn bộ dữ liệu hộ mẫu (`KH001`, `KH002`, `KH003`) và bảng giá bậc thang (`2.000 / 2.500 / 3.000 đ/kWh`, VAT `10%`) được gắn nhãn **"Giá minh họa dùng cho đồ án"** và bản in ghi rõ **"PHIẾU TIỀN ĐIỆN MÔ PHỎNG"**.
-
----
-
-## 1. Cấu trúc solution
-
-- `src/DienChiNhanh.Core`: Thực thể nghiệp vụ (`12` thực thể: bổ sung `AppUser`, `AuditLog`, `MeterReplacement`), `PasswordHasher` (PBKDF2-SHA256), `TariffCalculator` (hàm thuần tính điện bậc thang & làm tròn `MidpointRounding.AwayFromZero`), `PeriodHelper`, `CurrencyFormatter`. Không phụ thuộc EF Core hay WPF.
-- `src/DienChiNhanh.Data`: `AppDbContext`, `DynamicAppDbContextFactory`, `DatabaseConfig`, EF Core Migrations (`InitialCreate`, `AddStage2EnterpriseFeatures`, `AddStage3ConcurrencyRowVersion`), `DatabaseInitializer`, `RowVersionHelper`, `UpdateVersionHelper`, và 11 service (`CustomerMeterService`, `ReadingService`, `TariffService`, `InvoiceService`, `PaymentService`, `ReportService`, `DashboardService`, `AuthService`, `AuditService`, `AiAssistantService`, `MeterOcrService`).
-- `src/DienChiNhanh.Api`: Máy chủ **ASP.NET Core Web API (`net10.0`)** cung cấp xác thực **JWT Bearer**, phân quyền RBAC theo vai trò, kênh đồng bộ thời gian thực **SignalR (`/hubs/branch`)**, cơ chế phát hiện xung đột `HTTP 409 Conflict` qua `RowVersion`, endpoint **AI Insights & OCR (`/api/ai/ask`, `/api/ai/ocr-meter`)**, API tra cứu công khai `/api/public/lookup` và cổng web tra cứu hóa đơn `/portal`.
-- `src/DienChiNhanh.WebUI`: Giao diện React 19 + TypeScript + Tailwind CSS v4 (Đăng nhập phân quyền 4 vai trò, Tổng quan Dashboard + biểu đồ 6 kỳ, 5 màn hình nghiệp vụ, Quản trị tài khoản & Nhật ký Audit Log, Trợ lý AI Insights tiếng Việt, Quét ảnh công tơ AI/OCR kèm cảnh báo bất thường, kiểm tra cập nhật GitHub Releases + SHA-256, đổi công tơ giữa kỳ, nhập CSV hàng loạt, chuyển đổi 2 chế độ kết nối `SQL Server trực tiếp` / `Qua API Server & SignalR`), đóng gói thành 1 tệp `index.html` nhúng vào `.exe`.
-- `src/DienChiNhanh.Desktop`: Ứng dụng WPF + WebView2 (`net10.0-windows`, `v4.0.0`) hỗ trợ chạy song song 2 chế độ (**DirectSql** và **ApiServer** qua `BranchApiClient` + SignalR), lưu cấu hình Gemini AI cục bộ (`%LOCALAPPDATA%\DienChiNhanh\ai-config.json`), tự động kiểm tra/tải cập nhật GitHub Releases kèm đối chiếu `SHA256SUMS.txt`, khởi động tức thì và xem trước bản in khổ A4 kèm mã VietQR (`InvoicePrintPreviewWindow`).
-- `tests/DienChiNhanh.Tests`: 49 bài kiểm thử xUnit (25 unit test bảng giá/OCR/SemVer+SHA256 + 24 test tích hợp trên **Microsoft SQL Server** thật cho toàn bộ 4 giai đoạn).
-- `docs/` & `.github/workflows/`: Tài liệu phân tích (`phan-tich.md`), thiết kế (`thiet-ke.md`), kịch bản demo (`demo.md`), biên bản nghiệm thu (`nghiem-thu.md`), hướng dẫn phát hành (`phat-hanh.md`), kịch bản T-SQL (`sql-server-schema.sql`) và pipeline CI/CD GitHub Actions (`ci-release.yml`).
+**Đơn vị thực hiện:** Nhóm 1 – Lớp `D 12.48.02` – Viện CNTT, Trường ĐH Tài chính – Ngân hàng Hà Nội (FBU) – Học phần: *Ứng dụng Tin học trong Tài chính – Ngân hàng (`DCT023602`)* – GVHD: **Vũ Bá Anh**.
 
 ---
 
-## 2. Yêu cầu môi trường & Kết nối Microsoft SQL Server
+## 1. Hiện trạng mã nguồn đang chạy (`v4.2.0`) vs Mục tiêu Giai đoạn 5 (`N1.docx`)
 
-- **Hệ điều hành:** Windows 10/11 (x64) có sẵn **Microsoft Edge WebView2 Runtime**.
-- **Cơ sở dữ liệu:** **Microsoft SQL Server** (mặc định kết nối `Server=.;Database=DienChiNhanh;Trusted_Connection=True;TrustServerCertificate=True;`).
-  - Ở lần chạy đầu tiên, ứng dụng tự tạo cơ sở dữ liệu `DienChiNhanh`, chạy toàn bộ bảng dữ liệu và nạp 3 hộ mẫu + biểu giá `01/01/2026`.
-  - Bạn có thể đổi máy chủ (VD: `.\SQLEXPRESS`, `(localdb)\MSSQLLocalDB`, SQL Login `sa`...) ngay trong ứng dụng qua nút **Cấu hình SQL Server** ở góc dưới bên trái. Cấu hình được lưu tại `%LOCALAPPDATA%\DienChiNhanh\db-config.json` (hoặc truyền qua biến môi trường `DIENCHINHANH_CONNECTION_STRING`).
-  - Tập lệnh tạo schema T-SQL thuần (idempotent) cũng được xuất sẵn tại `docs/sql-server-schema.sql`.
-- **Chạy từ mã nguồn:** Cần [.NET 10 SDK](https://dotnet.microsoft.com/download) (`10.0.404`) và Node.js (khi sửa giao diện WebUI).
-- **Chạy từ bản publish:**
-  - `artifacts/publish/DienChiNhanh.Desktop.exe`: Ứng dụng Desktop độc lập (`win-x64` self-contained). Hỗ trợ chạy **DirectSql** (trực tiếp SQL Server) hoặc **ApiServer** (kết nối `DienChiNhanh.Api` qua JWT + SignalR, không cần lưu mật khẩu SQL trên máy trạm).
-  - `artifacts/publish-api/DienChiNhanh.Api.exe`: Máy chủ Web API + SignalR + Cổng tra cứu khách hàng (`/portal`, mặc định lắng nghe `http://0.0.0.0:5088`).
+Dự án đang trong quá trình đồng bộ từ phiên bản chạy ổn định **`v4.2.0`** sang chuẩn đầy đủ của báo cáo **`N1.docx`**. Bảng dưới đây phân tách minh bạch giữa phần **đã chạy trong mã nguồn hiện tại** và **mục tiêu nâng cấp Giai đoạn 5**:
+
+| Hạng mục | Hiện trạng mã nguồn đang chạy (`v4.2.0`) | Mục tiêu đồng bộ Giai đoạn 5 (theo `N1.docx`) |
+|---|---|---|
+| **CSDL SQL Server** | **12 bảng** (`Customers`, `Meters`, `BillingPeriods`, `MeterReadings`, `TariffVersions`, `TariffTiers`, `Invoices`, `InvoiceLines`, `Payments`, `AppUsers`, `AuditLogs`, `MeterReplacements`) | **18+ bảng chuẩn 3NF** (bổ sung `TramBienAp`, `TuyenGhi`, `HopDongDien`, `HopDong_MucDich`, `NhomGiaDien`, `PhieuPhucTra`, `LenhNgungCapDien`, `ThongBao`, `KhieuNai`) + Stored Procedure `sp_PhatHienBatThuongChiSo` |
+| **Biểu giá & Thuế** | Biểu giá minh họa 3 bậc (`2.000/2.500/3.000 đ/kWh`), VAT `10%`, tách nhóm Sinh hoạt/Kinh doanh | **QĐ `2892/QĐ-BCT`** (Sinh hoạt **5 bậc** + ngoài SH theo cấp điện áp), **QĐ `1279/QĐ-BCT`** (6 bậc cũ tách kỳ), **QĐ `963/QĐ-BCT`** (3 khung giờ BT/TĐ/CĐ), **VAT `8%`** |
+| **Nghiệp vụ tính tiền** | Bậc thang chuẩn + cộng dồn đổi công tơ giữa kỳ (`CarryoverKwh`) | Đủ **5 tình huống đặc biệt**: quay vòng $10^k$ + `HSN`, thay CT giữa kỳ, đa hộ $N_{\text{hộ}}$, Pro-rata & tách kỳ đổi giá, đa mục đích `= 100%`, truy thu/thoái hoàn |
+| **Phân quyền RBAC** | **4 vai trò** (`Admin`, `MeterReader`, `BillingClerk`, `Cashier`) | **6 vai trò** (`E1`–`E6`: thêm `BranchDirector`, `Customer`), khóa sai MK 5 lần (`HTTP 423`), Refresh Token |
+| **Luồng & Tích hợp** | API `/api/...`, SignalR, Portal `/portal` cơ bản, **AI Insights**, **OCR ảnh công tơ**, **Auto-update GitHub Releases** | API chuẩn `/api/v1/...` (18 endpoint), cảnh báo `±30%` + Phúc tra chặn tính tiền, HĐĐT XML NĐ 123 + `MaCQT` (`CHO_CAP_MA` + Retry), VietQR Webhook `HMAC-SHA256` (`409` Idempotency), nhắc nợ 5/10/15 ngày & lệnh cắt/tái lập, giữ nguyên AI/OCR/SignalR/Auto-update |
+| **Kiểm thử xUnit** | **`56/56` tests** xanh trên SQL Server thật | Bổ sung bộ **`20 Test Cases` (`TC01`–`TC20`)** & **5 ví dụ kiểm chứng** (`PE01001289` = `921.348 đ`...) |
 
 ---
 
-## 3. Lệnh chạy, kiểm thử và đóng gói (PowerShell tại thư mục gốc)
+## 2. Cấu trúc solution hiện tại
 
-### Đóng gói trọn bộ phát hành (`artifacts/release/` + `SHA256SUMS.txt` + Velopack nếu có `vpk`)
+- `src/DienChiNhanh.Core`: Thực thể nghiệp vụ, `PasswordHasher`, `TariffCalculator` (hàm thuần dùng `decimal` và `MidpointRounding.AwayFromZero`), `PeriodHelper`, `CurrencyFormatter`. Độc lập hoàn toàn với EF Core và WPF.
+- `src/DienChiNhanh.Data`: `AppDbContext`, `DynamicAppDbContextFactory`, `DatabaseConfig`, EF Core Migrations, `DatabaseInitializer`, `RowVersionHelper`, `UpdateVersionHelper` và 11 service (`CustomerMeterService`, `ReadingService`, `TariffService`, `InvoiceService`, `PaymentService`, `ReportService`, `DashboardService`, `AuthService`, `AuditService`, `AiAssistantService`, `MeterOcrService`).
+- `src/DienChiNhanh.Api`: Máy chủ **ASP.NET Core Web API (`net10.0`)** – JWT Bearer, RBAC, SignalR (`/hubs/branch`), `HTTP 409` qua `RowVersion`, AI Insights & OCR (`/api/ai/ask`, `/api/ai/ocr-meter`), API tra cứu công khai `/api/public/lookup` và cổng web `/portal`.
+- `src/DienChiNhanh.WebUI`: Giao diện **React 19 + TypeScript + Tailwind CSS v4**, đóng gói đơn tệp `index.html` nhúng vào `.exe`, chạy song song `DirectSql` / `ApiServer + SignalR`.
+- `src/DienChiNhanh.Desktop`: Ứng dụng **WPF + WebView2 (`net10.0-windows`, `v4.2.0`)**, tích hợp cấu hình SQL Server, cấu hình AI cục bộ, tự động cập nhật 1-click kèm `SHA256SUMS.txt` và xem trước bản in A4 (`InvoicePrintPreviewWindow`).
+- `tests/DienChiNhanh.Tests`: 56 bài kiểm thử xUnit chạy trên **Microsoft SQL Server** thật.
+
+---
+
+## 3. Tài liệu & Hướng dẫn dự án
+
+- [PROMPT-TRIEN-KHAI.md](PROMPT-TRIEN-KHAI.md): Lộ trình nâng cấp 6 pha (`GĐ5.1` → `GĐ5.6`) đồng bộ mã nguồn với báo cáo `N1.docx`.
+- [docs/phan-tich.md](docs/phan-tich.md): Đặc tả phân tích (13 bước nghiệp vụ, 10 tác nhân, RBAC 6 vai trò, 18 FR, 8 NFR, 8 đặc tả UC trọng tâm, bảng giá QĐ 2892/1279/963 & 5 ví dụ kiểm chứng).
+- [docs/thiet-ke.md](docs/thiet-ke.md): Kiến trúc `.NET 10`, ERD 18 bảng 3NF, Sequence Diagram `UC14` & `UC04`, 18 API `/api/v1`, thuật toán & UI/UX chuẩn EVN.
+- [docs/demo.md](docs/demo.md): Kịch bản demo bảo vệ, dàn ý 10 slide và bảng phân công chính thức 06 thành viên Nhóm 1.
+- [docs/nghiem-thu.md](docs/nghiem-thu.md): Hiện trạng `56/56` tests trên `v4.2.0` và ma trận truy vết `FR-01`–`FR-18` + `TC01`–`TC20` cho GĐ5.
+- [docs/phat-hanh.md](docs/phat-hanh.md): Hướng dẫn đóng gói phát hành, GitHub Releases CI/CD, AI Insights & OCR.
+- [TIEN-DO.md](TIEN-DO.md): Nhật ký tiến độ triển khai thực tế qua từng mốc/giai đoạn.
+
+---
+
+## 4. Lệnh chạy, kiểm thử và đóng gói (`v4.2.0` hiện tại)
+
 ```powershell
+# Khôi phục, build và chạy bộ kiểm thử (56 tests trên SQL Server thật)
+dotnet restore DienChiNhanh.sln
+dotnet build DienChiNhanh.sln -c Release
+dotnet test DienChiNhanh.sln -c Release --no-build --verbosity normal
+
+# Chạy Desktop hoặc Web API từ mã nguồn
+dotnet run --project src/DienChiNhanh.Desktop
+dotnet run --project src/DienChiNhanh.Api
+
+# Đóng gói Desktop, API hoặc trọn bộ phát hành (artifacts/release/ + SHA256SUMS.txt)
+powershell -ExecutionPolicy Bypass -File .\build-exe.ps1
+powershell -ExecutionPolicy Bypass -File .\build-api.ps1
 powershell -ExecutionPolicy Bypass -File .\build-release.ps1
 ```
 
-### Đóng gói riêng Desktop hoặc API
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build-exe.ps1
-powershell -ExecutionPolicy Bypass -File .\build-api.ps1
-```
-
-### Chạy từ mã nguồn
-```powershell
-dotnet restore DienChiNhanh.sln
-dotnet build DienChiNhanh.sln
-dotnet run --project src/DienChiNhanh.Desktop
-# Hoặc chạy máy chủ API (tùy chọn):
-dotnet run --project src/DienChiNhanh.Api
-```
-
-### Chạy bộ kiểm thử tự động (49 tests trên SQL Server thật)
-```powershell
-dotnet test DienChiNhanh.sln -c Release --verbosity normal
-```
-*(Nếu SQL Server trên máy không phải instance mặc định `.`, đặt biến môi trường `$env:DIENCHINHANH_TEST_SERVER=".\SQLEXPRESS"` trước khi chạy `dotnet test`.)*
-
-### Chạy từ tệp `.exe` độc lập & Cổng tra cứu khách hàng
-```powershell
-# 1. Chạy Desktop (trực tiếp SQL Server hoặc nối tới API Server)
-.\artifacts\publish\DienChiNhanh.Desktop.exe
-
-# 2. (Tùy chọn nhiều máy qua API + SignalR) Chạy Web API Server & mở cổng tra cứu
-.\artifacts\publish-api\DienChiNhanh.Api.exe
-# Trình duyệt tra cứu hóa đơn công khai: http://localhost:5088/portal
-```
+- Mặc định ứng dụng kết nối SQL Server `Server=.;Database=DienChiNhanh;Trusted_Connection=True;TrustServerCertificate=True;` (có thể đổi trực tiếp trong nút **Cấu hình kết nối** hoặc qua biến môi trường `DIENCHINHANH_CONNECTION_STRING`). Nếu máy dùng SQL Server instance khác (VD: `.\SQLEXPRESS`), đặt `$env:DIENCHINHANH_TEST_SERVER=".\SQLEXPRESS"` trước khi chạy `dotnet test`.
 
 ---
 
-## 4. Hướng dẫn tái hiện nhanh Ca bảo vệ `KH001` (125 kWh → 330.000 đ)
+## 5. Bộ ví dụ kiểm chứng chuẩn theo `N1.docx` (Mục tiêu Giai đoạn 5)
 
-1. Mở ứng dụng (nếu muốn đặt lại dữ liệu demo ban đầu trên SQL Server, có thể xóa database `DienChiNhanh` trong SSMS rồi mở lại ứng dụng).
-2. Tại màn hình **2. Ghi điện theo kỳ** (kỳ `01/2026`), chọn hộ `KH001` (**Nguyễn Văn An**, công tơ `CT-2026-0001`).
-   - Quan sát **Chỉ số cũ (Chỉ đọc):** `1.250 kWh`.
-3. Nhập **Chỉ số mới:** `1375` → Quan sát **Sản lượng tiêu thụ vừa tính:** `125 kWh` → Nhấn `Enter` (hoặc **Lưu nháp**).
-4. Nhấn **Xem trước / Lập hóa đơn** để chuyển sang màn hình **4. Hóa đơn & thu tiền**.
-5. Quan sát bảng bậc thang xem trước:
-   - Bậc 1 (`1 – 50 kWh`): `50 × 2.000 đ = 100.000 đ`
-   - Bậc 2 (`51 – 100 kWh`): `50 × 2.500 đ = 125.000 đ`
-   - Bậc 3 (`Trên 100 kWh`): `25 × 3.000 đ = 75.000 đ`
-   - Tiền trước thuế: `300.000 đ` · Thuế VAT (`10%`): `30.000 đ` · **Tổng thanh toán:** `330.000 đ`
-6. Nhấn **Phát hành hóa đơn** → Xác nhận → Tắt ứng dụng và mở lại → Tra cứu lại hóa đơn kỳ `01/2026` để xác nhận dữ liệu trên SQL Server vẫn giữ nguyên.
-7. Mở **5. Báo cáo đối chiếu** kỳ `01/2026` trước khi thu: Tổng sản lượng = `125 kWh`, Tổng phải thu = `330.000 đ`, Đã thu = `0 đ`, Còn nợ = `330.000 đ`.
-8. Quay lại **4. Hóa đơn & thu tiền**, nhấn **Thu tiền đủ** → Mở lại **5. Báo cáo đối chiếu**: Tổng phải thu = `330.000 đ`, Đã thu = `330.000 đ`, Còn nợ = `0 đ`.
+*(Lưu ý: Hiện tại bản `v4.2.0` đang seed dữ liệu demo cũ `KH001` – `125 kWh = 330.000 đ`; khi hoàn tất `GĐ5.1`–`GĐ5.2`, hệ thống sẽ chuyển sang bộ dữ liệu kiểm chứng chuẩn QĐ `2892/QĐ-BCT` với VAT `8%` dưới đây.)*
+
+| Mã ví dụ | Hồ sơ / Kịch bản | Trước thuế (đ) | VAT 8% (đ) | Tổng thanh toán (đ) |
+|---|---|---:|---:|---:|
+| **VD1 (`TC08`)** | `PE01001289` (Nguyễn Hoàng Nam), T11/2026, `350 kWh` (1 hộ, QĐ 2892) | `853.100` | `68.248` | **`921.348`** |
+| **VD2 (`TC09`)** | `PE01001290` (Phạm Thu Hà), 2 hộ dùng chung, `480 kWh` | `1.069.520` | `85.562` | **`1.155.082`** |
+| **VD3 (`TC14`)** | `PE01001295` (Cửa hàng An Phú), KD khác `<1kV` (`BT=1000, TĐ=400, CĐ=400`) | `5.966.200` | `477.296` | **`6.443.496`** |
+| **VD4 (`TC12`)** | Quay vòng 5 số (`99.850→00.120`) + Thay CT giữa kỳ (`0→180`) = `450 kWh` | `1.170.600` | `93.648` | **`1.264.248`** |
+| **VD5 (`TC13`)** | Tách kỳ đổi giá `16/10–15/11` (`240 kWh` QĐ 1279 + `225 kWh` QĐ 2892) | `1.254.760` | `100.381` | **`1.355.141`** |

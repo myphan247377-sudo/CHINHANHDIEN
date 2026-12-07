@@ -26,7 +26,9 @@ public sealed record AuditLogDto(
     string Action,
     string EntityType,
     string EntityKey,
-    string Summary);
+    string Summary,
+    string? OldDataJson = null,
+    string? NewDataJson = null);
 
 public sealed record ReplaceMeterRequest(
     int OldMeterId,

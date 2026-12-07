@@ -20,6 +20,7 @@ import {
   PeriodReportDto,
   PeriodReportFilter,
   ToastItem,
+  VatAndDebtAgingReportDto,
 } from '../lib/types';
 import { PeriodPicker } from '../components/PeriodPicker';
 
@@ -38,17 +39,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onToast }) => {
   const [month, setMonth] = useState(1);
   const [filter, setFilter] = useState<PeriodReportFilter>('All');
   const [report, setReport] = useState<PeriodReportDto | null>(null);
+  const [vatAging, setVatAging] = useState<VatAndDebtAgingReportDto | null>(null);
   const [loading, setLoading] = useState(false);
 
   const loadReport = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await invoke<PeriodReportDto>('reports.period', {
-        year,
-        month,
-        filter,
-      });
+      const [data, aging] = await Promise.all([
+        invoke<PeriodReportDto>('reports.period', {
+          year,
+          month,
+          filter,
+        }),
+        invoke<VatAndDebtAgingReportDto>('reports.vatAging', {
+          year,
+          month,
+        }).catch(() => null),
+      ]);
       setReport(data);
+      setVatAging(aging);
     } catch (err) {
       onToast({
         kind: 'error',
@@ -191,6 +200,31 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onToast }) => {
           </div>
         </div>
       </div>
+
+      {/* VAT & Debt Aging Strip */}
+      {vatAging && (
+        <div className="cosmic-panel p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-3 text-[12px]">
+          <div className="flex flex-wrap items-center gap-4">
+            <span>
+              Doanh thu trước thuế: <strong className="font-mono">{formatVnd(vatAging.totalSubtotalVnd)}</strong>
+            </span>
+            <span>
+              Thuế GTGT (VAT): <strong className="font-mono text-[var(--accent-text)]">{formatVnd(vatAging.totalVatVnd)}</strong>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[var(--text-muted)]">Tuổi nợ chưa thu:</span>
+            {vatAging.agingBuckets.map((b) => (
+              <span
+                key={b.bucketLabel}
+                className="px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border)] font-mono text-[11px]"
+              >
+                {b.bucketLabel}: <strong>{b.invoiceCount}</strong> ({formatVnd(b.totalVnd)})
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Filter + Progress Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">

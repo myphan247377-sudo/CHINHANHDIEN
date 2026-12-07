@@ -1,7 +1,7 @@
 namespace DienChiNhanh.Core.Entities;
 
 /// <summary>
-/// Nhật ký thao tác nghiệp vụ và bảo mật của người dùng trên hệ thống.
+/// Nhật ký kiểm toán bất biến ghi vết thao tác nghiệp vụ và bảo mật (NhatKyKiemToan).
 /// </summary>
 public sealed class AuditLog
 {
@@ -14,4 +14,6 @@ public sealed class AuditLog
     public string EntityType { get; set; } = string.Empty;
     public string EntityKey { get; set; } = string.Empty;
     public string Summary { get; set; } = string.Empty;
+    public string? OldDataJson { get; set; }
+    public string? NewDataJson { get; set; }
 }

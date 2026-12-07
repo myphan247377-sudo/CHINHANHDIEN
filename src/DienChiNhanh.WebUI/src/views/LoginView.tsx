@@ -23,9 +23,11 @@ interface LoginViewProps {
 
 const DEMO_ACCOUNTS = [
   { label: 'Quản trị', username: 'admin', pass: 'admin123', badge: 'Full quyền' },
-  { label: 'NV Ghi điện', username: 'ghidien', pass: '123456', badge: 'Hộ & Ghi điện' },
-  { label: 'NV Hóa đơn', username: 'hoadon', pass: '123456', badge: 'Giá & Phát hành' },
-  { label: 'Thu ngân', username: 'thungan', pass: '123456', badge: 'Thu tiền & BC' },
+  { label: 'Giám đốc CN', username: 'giamdoc', pass: '123456', badge: 'Duyệt giá & cắt điện' },
+  { label: 'NV Kinh doanh', username: 'nvkd01', pass: '123456', badge: 'HĐ & Phát hành' },
+  { label: 'NV Ghi điện', username: 'ghidien', pass: '123456', badge: 'Ghi số & AMR' },
+  { label: 'Thu ngân', username: 'thungan', pass: '123456', badge: 'VietQR & Đối soát' },
+  { label: 'Khách hàng', username: 'khachhang', pass: '123456', badge: 'Xem hóa đơn' },
 ];
 
 export const LoginView: React.FC<LoginViewProps> = ({

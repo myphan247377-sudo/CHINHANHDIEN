@@ -98,7 +98,12 @@ public sealed record InvoiceDetailDto(
     int CarryoverKwh = 0,
     CustomerType CustomerTypeSnapshot = CustomerType.Household,
     PaymentMethod? PaymentMethod = null,
-    string? PaymentNote = null);
+    string? PaymentNote = null,
+    string InvoiceSeries = "1C26TĐL",
+    string? TaxAuthorityCode = null,
+    DateOnly? DueDate = null,
+    InvoiceStatus InvoiceStatus = InvoiceStatus.Unpaid,
+    DateTime? SignedAt = null);
 
 public enum InvoiceListFilter
 {

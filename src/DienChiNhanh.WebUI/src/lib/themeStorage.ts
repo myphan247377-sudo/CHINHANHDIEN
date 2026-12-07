@@ -135,6 +135,21 @@ export const WALLPAPER_PRESETS: WallpaperPreset[] = [
     previewCss:
       'radial-gradient(circle at 30% 30%, rgba(56, 189, 248, 0.56), transparent 58%), radial-gradient(circle at 78% 76%, rgba(251, 191, 36, 0.36), transparent 54%), linear-gradient(145deg, #030b16, #08203a)',
   },
+  {
+    id: 'evn-official',
+    name: 'EVN Chính thức',
+    subtitle: 'Xanh EVN #0B3D91 & Hổ phách #D97706 chuẩn ProMax',
+    backgroundCss: [
+      `url("data:image/svg+xml,${GEOMETRIC_GRID_SVG}")`,
+      'radial-gradient(ellipse 75% 48% at 75% 15%, rgba(217, 119, 6, 0.24) 0%, transparent 65%)',
+      'radial-gradient(ellipse 70% 55% at 20% 80%, rgba(11, 61, 145, 0.42) 0%, transparent 72%)',
+      'linear-gradient(145deg, #051636 0%, #0B3D91 52%, #072A66 100%)',
+    ].join(', '),
+    backgroundSize: '360px 360px, cover, cover, cover',
+    backgroundRepeat: 'repeat, no-repeat, no-repeat, no-repeat',
+    previewCss:
+      'radial-gradient(circle at 74% 20%, rgba(217, 119, 6, 0.65), transparent 52%), linear-gradient(145deg, #051636, #0B3D91)',
+  },
 ];
 
 export const DEFAULT_THEME_CONFIG: ThemeConfig = {

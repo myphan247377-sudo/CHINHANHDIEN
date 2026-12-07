@@ -21,21 +21,27 @@ interface AdminViewProps {
 
 const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: 'Admin', label: 'Quản trị viên (Toàn quyền)' },
-  { value: 'MeterReader', label: 'Nhân viên ghi điện (Hộ & Ghi điện)' },
-  { value: 'BillingClerk', label: 'Nhân viên lập hóa đơn (Giá & Phát hành)' },
-  { value: 'Cashier', label: 'Thu ngân (Thu tiền & Báo cáo)' },
+  { value: 'BranchDirector', label: 'Giám đốc Chi nhánh (Duyệt giá, cắt điện & báo cáo)' },
+  { value: 'MeterReader', label: 'Nhân viên ghi điện (Hộ, Ghi điện & AMR)' },
+  { value: 'BillingClerk', label: 'Nhân viên kinh doanh (Hợp đồng & Phát hành HĐĐT)' },
+  { value: 'Cashier', label: 'Thu ngân (VietQR, Quầy & Đối soát)' },
+  { value: 'Customer', label: 'Khách hàng (Tra cứu hóa đơn)' },
 ];
 
 export function formatRoleName(role: UserRole): string {
   switch (role) {
     case 'Admin':
       return 'Quản trị viên';
+    case 'BranchDirector':
+      return 'Giám đốc CN';
     case 'MeterReader':
       return 'NV Ghi điện';
     case 'BillingClerk':
-      return 'NV Lập hóa đơn';
+      return 'NV Kinh doanh';
     case 'Cashier':
       return 'Thu ngân';
+    case 'Customer':
+      return 'Khách hàng';
     default:
       return role;
   }

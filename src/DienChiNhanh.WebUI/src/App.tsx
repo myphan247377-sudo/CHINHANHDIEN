@@ -40,6 +40,7 @@ import { InvoicesView } from './views/InvoicesView';
 import { ReportsView } from './views/ReportsView';
 import { AdminView } from './views/AdminView';
 import { AiAssistantView } from './views/AiAssistantView';
+import { Stage5OperationsView } from './views/Stage5OperationsView';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
@@ -189,7 +190,7 @@ export const App: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
-      } else if (currentUser && (e.ctrlKey || e.metaKey) && e.key >= '0' && e.key <= '7') {
+      } else if (currentUser && (e.ctrlKey || e.metaKey) && e.key >= '0' && e.key <= '8') {
         const idx = Number(e.key);
         const item = NAV_ITEMS[idx];
         if (item && item.allowedRoles.includes(currentUser.role)) {
@@ -450,6 +451,9 @@ export const App: React.FC = () => {
                     onClearFocusNav={() => setInvoiceFocusNav(null)}
                     onToast={pushToast}
                   />
+                )}
+                {activeTab === 'operations' && (
+                  <Stage5OperationsView userRole={currentUser.role} onToast={pushToast} />
                 )}
                 {activeTab === 'reports' && <ReportsView onToast={pushToast} />}
                 {activeTab === 'admin' && currentUser.role === 'Admin' && (

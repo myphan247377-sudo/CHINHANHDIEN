@@ -119,7 +119,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   if (!open) return null;
 
   const handleOpenReleases = () => {
-    const url = checkResult?.releaseUrl || 'https://github.com/dangbinhduongwork-ai/DienChiNhanh/releases';
+    const url = checkResult?.releaseUrl || 'https://github.com/myphan732005-crypto/DIenChiNhanh/releases';
     void invoke('app.openExternalUrl', { url }).catch(() => {});
   };
 

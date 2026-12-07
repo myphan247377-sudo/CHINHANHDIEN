@@ -14,18 +14,18 @@ public class WorkflowIntegrationTests
         await using var scope = await SqlServerTestScope.CreateInitializedAsync();
         var readingService = new ReadingService(scope.ContextFactory);
 
-        var kh001 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 2, "KH001"));
-        Assert.Contains("01/2026", kh001.BlockingReason);
+        var kh = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 12, "PE01001289"));
+        Assert.Contains("11/2026", kh.BlockingReason);
 
         var ex1 = await Assert.ThrowsAsync<DomainValidationException>(() =>
-            readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 2, 1400));
-        Assert.Contains("01/2026", ex1.Message);
+            readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 12, 12900));
+        Assert.Contains("11/2026", ex1.Message);
 
-        // Nếu tháng 01/2026 mới chỉ là bản nháp (chưa phát hành), tháng 02/2026 vẫn bị chặn
-        await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, 1375);
+        // Nếu tháng 11/2026 mới chỉ là bản nháp (chưa phát hành), tháng 12/2026 vẫn bị chặn
+        await readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 11, 12800);
         var ex2 = await Assert.ThrowsAsync<DomainValidationException>(() =>
-            readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 2, 1400));
-        Assert.Contains("01/2026", ex2.Message);
+            readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 12, 12900));
+        Assert.Contains("11/2026", ex2.Message);
     }
 
     [Fact]
@@ -36,27 +36,27 @@ public class WorkflowIntegrationTests
         var readingService = new ReadingService(scope.ContextFactory);
         var invoiceService = new InvoiceService(scope.ContextFactory);
 
-        // Tạo hộ bắt đầu từ 12/2025 (trước ngày hiệu lực biểu giá seed 01/01/2026)
+        // Tạo hộ bắt đầu từ 04/2025 (trước ngày hiệu lực biểu giá seed 10/05/2025)
         var created = await customerService.SaveAsync(new SaveCustomerMeterRequest(
             CustomerId: null,
             MeterId: null,
-            CustomerCode: "KH010",
+            CustomerCode: "PE01000010",
             FullName: "Phạm Văn Mười",
             Address: "10 Đường Test",
             MeterSerialNumber: "CT-2025-0010",
             StartYear: 2025,
-            StartMonth: 12,
+            StartMonth: 4,
             InitialIndex: 100));
 
-        var draft = await readingService.SaveDraftReadingAsync(created.MeterId, 2025, 12, 150);
+        var draft = await readingService.SaveDraftReadingAsync(created.MeterId, 2025, 4, 150);
 
         var previewEx = await Assert.ThrowsAsync<DomainValidationException>(() =>
             invoiceService.PreviewByReadingAsync(draft.Id));
-        Assert.Contains("12/2025", previewEx.Message);
+        Assert.Contains("04/2025", previewEx.Message);
 
         var issueEx = await Assert.ThrowsAsync<DomainValidationException>(() =>
             invoiceService.IssueAsync(draft.Id));
-        Assert.Contains("12/2025", issueEx.Message);
+        Assert.Contains("04/2025", issueEx.Message);
 
         await using var db = await scope.ContextFactory.CreateDbContextAsync();
         var readingInDb = await db.MeterReadings.AsNoTracking().SingleAsync(r => r.Id == draft.Id);
@@ -72,11 +72,11 @@ public class WorkflowIntegrationTests
         var invoiceService = new InvoiceService(scope.ContextFactory);
         var paymentService = new PaymentService(scope.ContextFactory);
 
-        var kh001 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 1, "KH001"));
-        var kh002 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 1, "KH002"));
+        var kh1 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 11, "PE01001289"));
+        var kh2 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 11, "PE01001290"));
 
-        // KH001: 1250 -> 1250 (0 kWh, 0 đ)
-        var draftZero = await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, 1250);
+        // PE01001289: 12450 -> 12450 (0 kWh, 0 đ)
+        var draftZero = await readingService.SaveDraftReadingAsync(kh1.MeterId, 2026, 11, 12450);
         var issuedZero = await invoiceService.IssueAsync(draftZero.Id);
         Assert.Equal(0, issuedZero.TotalVnd);
         Assert.False(issuedZero.IsPaid);
@@ -92,11 +92,11 @@ public class WorkflowIntegrationTests
         await Assert.ThrowsAsync<DomainValidationException>(() =>
             paymentService.RecordFullPaymentAsync(issuedZero.InvoiceId));
 
-        // KH002: 500 -> 550 (50 kWh = 110.000 đ), thu 1 lần
-        var draft50 = await readingService.SaveDraftReadingAsync(kh002.MeterId, 2026, 1, 550);
+        // PE01001290: 5000 -> 5050 (50 kWh * 1.901 = 95.050; VAT 8% = 7.604 -> 102.654 đ), thu 1 lần
+        var draft50 = await readingService.SaveDraftReadingAsync(kh2.MeterId, 2026, 11, 5050);
         var issued50 = await invoiceService.IssueAsync(draft50.Id);
         var payment50 = await paymentService.RecordFullPaymentAsync(issued50.InvoiceId);
-        Assert.Equal(110000, payment50.AmountVnd);
+        Assert.Equal(102_654, payment50.AmountVnd);
 
         await Assert.ThrowsAsync<DomainValidationException>(() =>
             paymentService.RecordFullPaymentAsync(issued50.InvoiceId));
@@ -114,41 +114,41 @@ public class WorkflowIntegrationTests
         var readingService = new ReadingService(scope.ContextFactory);
         var invoiceService = new InvoiceService(scope.ContextFactory);
 
-        // Phát hành KH001 kỳ 01/2026
-        var kh001 = Assert.Single(await customerService.SearchAsync("KH001"));
-        var draft1 = await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, 1375);
+        // Phát hành PE01001289 kỳ 11/2026 (350 kWh = 921.348 đ)
+        var kh = Assert.Single(await customerService.SearchAsync("PE01001289"));
+        var draft1 = await readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 11, 12800);
         var inv1 = await invoiceService.IssueAsync(draft1.Id);
 
-        // Đổi tên và địa chỉ KH001 sau phát hành
+        // Đổi tên và địa chỉ sau phát hành
         await customerService.SaveAsync(new SaveCustomerMeterRequest(
-            CustomerId: kh001.CustomerId,
-            MeterId: kh001.MeterId,
-            CustomerCode: kh001.CustomerCode,
-            FullName: "Nguyễn Văn An (Đã đổi tên)",
+            CustomerId: kh.CustomerId,
+            MeterId: kh.MeterId,
+            CustomerCode: kh.CustomerCode,
+            FullName: "Nguyễn Hoàng Nam (Đã đổi tên)",
             Address: "999 Địa chỉ mới",
-            MeterSerialNumber: kh001.MeterSerialNumber,
-            StartYear: kh001.StartYear,
-            StartMonth: kh001.StartMonth,
-            InitialIndex: kh001.InitialIndex));
+            MeterSerialNumber: kh.MeterSerialNumber,
+            StartYear: kh.StartYear,
+            StartMonth: kh.StartMonth,
+            InitialIndex: kh.InitialIndex));
 
-        // Kiểm tra biểu giá 01/01/2026 đã bị khóa sửa
+        // Kiểm tra biểu giá QĐ 2892 (01/11/2026) đã bị khóa sửa
         var tariffs = await tariffService.GetAllAsync();
-        var janTariff = Assert.Single(tariffs);
-        Assert.True(janTariff.IsLocked);
+        var qd2892 = tariffs.First(t => t.EffectiveFrom == new DateOnly(2026, 11, 1));
+        Assert.True(qd2892.IsLocked);
 
         await Assert.ThrowsAsync<DomainValidationException>(() =>
             tariffService.SaveAsync(new SaveTariffVersionRequest(
-                Id: janTariff.Id,
-                EffectiveFrom: janTariff.EffectiveFrom,
+                Id: qd2892.Id,
+                EffectiveFrom: qd2892.EffectiveFrom,
                 SourceLabel: "Sửa lén",
-                VatBasisPoints: 800,
-                Tiers: janTariff.Tiers)));
+                VatBasisPoints: 1000,
+                Tiers: qd2892.Tiers)));
 
-        // Tạo biểu giá mới từ 01/02/2026
+        // Tạo biểu giá mới từ 01/12/2026
         await tariffService.SaveAsync(new SaveTariffVersionRequest(
             Id: null,
-            EffectiveFrom: new DateOnly(2026, 2, 1),
-            SourceLabel: "Giá minh họa tháng 02/2026",
+            EffectiveFrom: new DateOnly(2026, 12, 1),
+            SourceLabel: "Biểu giá điều chỉnh tháng 12/2026",
             VatBasisPoints: 1000,
             Tiers:
             [
@@ -156,23 +156,23 @@ public class WorkflowIntegrationTests
                 new TariffTierSpec(2, null, 3500)
             ]));
 
-        // Đọc lại hóa đơn kỳ 01/2026 -> giữ nguyên tên cũ, địa chỉ cũ và số tiền cũ
+        // Đọc lại hóa đơn kỳ 11/2026 -> giữ nguyên tên cũ, địa chỉ cũ và số tiền cũ
         var reloadedInv1 = await invoiceService.GetDetailAsync(inv1.InvoiceId);
         Assert.NotNull(reloadedInv1);
-        Assert.Equal("Nguyễn Văn An", reloadedInv1.CustomerNameSnapshot);
+        Assert.Equal("Nguyễn Hoàng Nam", reloadedInv1.CustomerNameSnapshot);
         Assert.Equal("123 Đường Lê Lợi, Phường Bến Nghé, Quận 1", reloadedInv1.CustomerAddressSnapshot);
-        Assert.Equal(330000, reloadedInv1.TotalVnd);
+        Assert.Equal(921_348, reloadedInv1.TotalVnd);
 
-        // Kỳ 02/2026 lấy chỉ số mới kỳ 1 (1375) làm chỉ số cũ, áp biểu giá mới 01/02/2026
-        var draft2 = await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 2, 1435); // 60 kWh
-        Assert.Equal(1375, draft2.OldIndex);
+        // Kỳ 12/2026 lấy chỉ số mới kỳ 11 (12800) làm chỉ số cũ, áp biểu giá mới 01/12/2026
+        var draft2 = await readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 12, 12860); // 60 kWh
+        Assert.Equal(12800, draft2.OldIndex);
         Assert.Equal(60, draft2.ConsumptionKwh);
 
         var inv2 = await invoiceService.IssueAsync(draft2.Id);
-        // 50*2200 + 10*3500 = 110.000 + 35.000 = 145.000; VAT 10% = 14.500 -> 159.500
-        Assert.Equal(145000, inv2.SubtotalVnd);
-        Assert.Equal(14500, inv2.VatAmountVnd);
-        Assert.Equal(159500, inv2.TotalVnd);
+        // 50*2200 + 10*3500 = 145.000; VAT 10% = 14.500 -> 159.500
+        Assert.Equal(145_000, inv2.SubtotalVnd);
+        Assert.Equal(14_500, inv2.VatAmountVnd);
+        Assert.Equal(159_500, inv2.TotalVnd);
     }
 
     [Fact]
@@ -185,40 +185,40 @@ public class WorkflowIntegrationTests
         var reportService = new ReportService(scope.ContextFactory);
         var customerService = new CustomerMeterService(scope.ContextFactory);
 
-        var kh001 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 1, "KH001"));
-        var kh002 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 1, "KH002"));
+        var kh1 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 11, "PE01001289"));
+        var kh2 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 11, "PE01001290"));
 
-        // KH001: 125 kWh = 330.000 đ -> Đã thu
-        var d1 = await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, 1375);
+        // PE01001289: 350 kWh = 921.348 đ -> Đã thu
+        var d1 = await readingService.SaveDraftReadingAsync(kh1.MeterId, 2026, 11, 12800);
         var i1 = await invoiceService.IssueAsync(d1.Id);
         await paymentService.RecordFullPaymentAsync(i1.InvoiceId);
 
-        // KH002: 50 kWh = 110.000 đ -> Chưa thu
-        var d2 = await readingService.SaveDraftReadingAsync(kh002.MeterId, 2026, 1, 550);
+        // PE01001290: 50 kWh = 102.654 đ -> Chưa thu
+        var d2 = await readingService.SaveDraftReadingAsync(kh2.MeterId, 2026, 11, 5050);
         var i2 = await invoiceService.IssueAsync(d2.Id);
 
-        // Ngừng sử dụng KH002 sau khi có lịch sử không làm mất báo cáo
-        await customerService.SetActiveAsync(kh002.MeterId, false);
+        // Ngừng sử dụng PE01001290 sau khi có lịch sử không làm mất báo cáo
+        await customerService.SetActiveAsync(kh2.MeterId, false);
 
-        var allReport = await reportService.GetPeriodReportAsync(2026, 1, PeriodReportFilter.All);
-        Assert.Equal(175, allReport.TotalKwh);
-        Assert.Equal(440000, allReport.TotalReceivableVnd);
-        Assert.Equal(330000, allReport.TotalCollectedVnd);
-        Assert.Equal(110000, allReport.TotalRemainingVnd);
+        var allReport = await reportService.GetPeriodReportAsync(2026, 11, PeriodReportFilter.All);
+        Assert.Equal(400, allReport.TotalKwh);
+        Assert.Equal(1_024_002, allReport.TotalReceivableVnd);
+        Assert.Equal(921_348, allReport.TotalCollectedVnd);
+        Assert.Equal(102_654, allReport.TotalRemainingVnd);
         Assert.Equal(2, allReport.InvoiceCount);
         Assert.Equal(1, allReport.PaidCount);
         Assert.Equal(1, allReport.UnpaidCount);
         Assert.Equal(2, allReport.Rows.Count);
 
-        var paidOnly = await reportService.GetPeriodReportAsync(2026, 1, PeriodReportFilter.Paid);
+        var paidOnly = await reportService.GetPeriodReportAsync(2026, 11, PeriodReportFilter.Paid);
         var paidRow = Assert.Single(paidOnly.Rows);
-        Assert.Equal("KH001", paidRow.CustomerCode);
-        Assert.Equal(440000, paidOnly.TotalReceivableVnd);
-        Assert.Equal(110000, paidOnly.TotalRemainingVnd);
+        Assert.Equal("PE01001289", paidRow.CustomerCode);
+        Assert.Equal(1_024_002, paidOnly.TotalReceivableVnd);
+        Assert.Equal(102_654, paidOnly.TotalRemainingVnd);
 
-        var unpaidOnly = await reportService.GetPeriodReportAsync(2026, 1, PeriodReportFilter.Unpaid);
+        var unpaidOnly = await reportService.GetPeriodReportAsync(2026, 11, PeriodReportFilter.Unpaid);
         var unpaidRow = Assert.Single(unpaidOnly.Rows);
-        Assert.Equal("KH002", unpaidRow.CustomerCode);
+        Assert.Equal("PE01001290", unpaidRow.CustomerCode);
         Assert.Equal(i2.InvoiceNumber, unpaidRow.InvoiceNumber);
     }
 }

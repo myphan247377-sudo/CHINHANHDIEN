@@ -9,51 +9,51 @@ namespace DienChiNhanh.Tests;
 public class InvoiceIntegrationTests
 {
     [Fact]
-    public async Task SeedAndIssueKh001_1250To1375_Matches330000AndPersistsSnapshot()
+    public async Task SeedAndIssuePe01001289_12450To12800_Matches921348AndPersistsSnapshot()
     {
         await using var scope = await SqlServerTestScope.CreateInitializedAsync();
         var readingService = new ReadingService(scope.ContextFactory);
         var invoiceService = new InvoiceService(scope.ContextFactory);
 
-        // 1. Seed ban đầu: KH001 có chỉ số đầu 1250, chưa có chỉ số & hóa đơn
-        var entries = await readingService.GetEntriesForPeriodAsync(2026, 1, "KH001");
-        var kh001 = Assert.Single(entries);
-        Assert.Equal("KH001", kh001.CustomerCode);
-        Assert.Equal(1250, kh001.OldIndex);
-        Assert.Null(kh001.ReadingId);
-        Assert.Null(kh001.InvoiceId);
+        // 1. Seed ban đầu: PE01001289 có chỉ số đầu 12450, chưa có chỉ số & hóa đơn
+        var entries = await readingService.GetEntriesForPeriodAsync(2026, 11, "PE01001289");
+        var kh = Assert.Single(entries);
+        Assert.Equal("PE01001289", kh.CustomerCode);
+        Assert.Equal(12450, kh.OldIndex);
+        Assert.Null(kh.ReadingId);
+        Assert.Null(kh.InvoiceId);
 
-        // 2. Nhập 1375 -> lưu nháp -> xem trước
-        var draft = await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, 1375);
-        Assert.Equal(125, draft.ConsumptionKwh);
+        // 2. Nhập 12800 (350 kWh) -> lưu nháp -> xem trước theo QĐ 2892 (VAT 8%)
+        var draft = await readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 11, 12800);
+        Assert.Equal(350, draft.ConsumptionKwh);
         Assert.Equal(ReadingStatus.Draft, draft.Status);
 
         var preview = await invoiceService.PreviewByReadingAsync(draft.Id);
-        Assert.Equal(125, preview.ConsumptionKwh);
-        Assert.Equal(300000, preview.Calculation.SubtotalVnd);
-        Assert.Equal(30000, preview.Calculation.VatAmountVnd);
-        Assert.Equal(330000, preview.Calculation.TotalVnd);
+        Assert.Equal(350, preview.ConsumptionKwh);
+        Assert.Equal(853_100, preview.Calculation.SubtotalVnd);
+        Assert.Equal(68_248, preview.Calculation.VatAmountVnd);
+        Assert.Equal(921_348, preview.Calculation.TotalVnd);
 
         // 3. Phát hành hóa đơn
         var issued = await invoiceService.IssueAsync(draft.Id);
-        Assert.Equal(330000, issued.TotalVnd);
+        Assert.Equal(921_348, issued.TotalVnd);
         Assert.Equal(3, issued.Lines.Count);
 
         // 4. Đọc lại từ DbContext mới hoàn toàn (giả lập đóng/mở ứng dụng)
         var reloaded = await invoiceService.GetDetailAsync(issued.InvoiceId);
         Assert.NotNull(reloaded);
         Assert.Equal(issued.InvoiceNumber, reloaded.InvoiceNumber);
-        Assert.Equal("KH001", reloaded.CustomerCodeSnapshot);
-        Assert.Equal("Nguyễn Văn An", reloaded.CustomerNameSnapshot);
-        Assert.Equal(1250, reloaded.OldIndex);
-        Assert.Equal(1375, reloaded.NewIndex);
-        Assert.Equal(125, reloaded.ConsumptionKwh);
-        Assert.Equal(300000, reloaded.SubtotalVnd);
-        Assert.Equal(30000, reloaded.VatAmountVnd);
-        Assert.Equal(330000, reloaded.TotalVnd);
-        Assert.Equal(50, reloaded.Lines[0].Kwh);
-        Assert.Equal(50, reloaded.Lines[1].Kwh);
-        Assert.Equal(25, reloaded.Lines[2].Kwh);
+        Assert.Equal("PE01001289", reloaded.CustomerCodeSnapshot);
+        Assert.Equal("Nguyễn Hoàng Nam", reloaded.CustomerNameSnapshot);
+        Assert.Equal(12450, reloaded.OldIndex);
+        Assert.Equal(12800, reloaded.NewIndex);
+        Assert.Equal(350, reloaded.ConsumptionKwh);
+        Assert.Equal(853_100, reloaded.SubtotalVnd);
+        Assert.Equal(68_248, reloaded.VatAmountVnd);
+        Assert.Equal(921_348, reloaded.TotalVnd);
+        Assert.Equal(100, reloaded.Lines[0].Kwh);
+        Assert.Equal(100, reloaded.Lines[1].Kwh);
+        Assert.Equal(150, reloaded.Lines[2].Kwh);
 
         await using var db = await scope.ContextFactory.CreateDbContextAsync();
         var readingInDb = await db.MeterReadings.AsNoTracking().SingleAsync(r => r.Id == draft.Id);
@@ -68,8 +68,8 @@ public class InvoiceIntegrationTests
         var readingService = new ReadingService(scope.ContextFactory);
         var invoiceService = new InvoiceService(scope.ContextFactory);
 
-        var kh001 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 1, "KH001"));
-        var draft = await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, 1375);
+        var kh = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 11, "PE01001289"));
+        var draft = await readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 11, 12800);
 
         await invoiceService.IssueAsync(draft.Id);
         await Assert.ThrowsAsync<DomainValidationException>(() => invoiceService.IssueAsync(draft.Id));
@@ -85,8 +85,8 @@ public class InvoiceIntegrationTests
         var readingService = new ReadingService(scope.ContextFactory);
         var invoiceService = new InvoiceService(scope.ContextFactory);
 
-        var kh001 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 1, "KH001"));
-        var draft = await readingService.SaveDraftReadingAsync(kh001.MeterId, 2026, 1, 1375);
+        var kh = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 11, "PE01001289"));
+        var draft = await readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 11, 12800);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             invoiceService.IssueInternalAsync(
@@ -109,8 +109,8 @@ public class InvoiceIntegrationTests
         await DatabaseInitializer.InitializeAsync(scope.ContextFactory);
 
         await using var db = await scope.ContextFactory.CreateDbContextAsync();
-        Assert.Equal(3, await db.Customers.CountAsync());
-        Assert.Equal(1, await db.TariffVersions.CountAsync());
+        Assert.Equal(4, await db.Customers.CountAsync());
+        Assert.Equal(2, await db.TariffVersions.CountAsync());
         Assert.Equal(0, await db.MeterReadings.CountAsync());
         Assert.Equal(0, await db.Invoices.CountAsync());
     }

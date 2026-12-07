@@ -38,21 +38,29 @@ public static class InvoiceDocumentBuilder
             TextAlignment = TextAlignment.Center,
             Margin = new Thickness(0, 0, 0, 14)
         };
-        header.Inlines.Add(new Run("CHI NHÁNH ĐIỆN LỰC ĐỒ ÁN (MÔ PHỎNG)\n")
+        header.Inlines.Add(new Run("CHI NHÁNH ĐIỆN LỰC – ELECTRICITY BILL PROMAX\n")
         {
             FontSize = 14,
-            FontWeight = FontWeights.Bold
-        });
-        header.Inlines.Add(new Run("PHIẾU TIỀN ĐIỆN MÔ PHỎNG\n")
-        {
-            FontSize = 20,
             FontWeight = FontWeights.Bold,
-            Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216))
+            Foreground = new SolidColorBrush(Color.FromRgb(11, 61, 145))
         });
-        header.Inlines.Add(new Run($"Số phiếu: {invoice.InvoiceNumber}   ·   Kỳ hóa đơn: {PeriodHelper.FormatPeriod(invoice.PeriodYear, invoice.PeriodMonth)}")
+        header.Inlines.Add(new Run("HÓA ĐƠN GIÁ TRỊ GIA TĂNG (TIỀN ĐIỆN – MẪU NĐ 123/2020/NĐ-CP)\n")
         {
-            FontSize = 13,
+            FontSize = 18,
+            FontWeight = FontWeights.Bold,
+            Foreground = new SolidColorBrush(Color.FromRgb(11, 61, 145))
+        });
+        header.Inlines.Add(new Run($"Ký hiệu: {invoice.InvoiceSeries}   ·   Số HĐ: {invoice.InvoiceNumber}   ·   Kỳ hóa đơn: {PeriodHelper.FormatPeriod(invoice.PeriodYear, invoice.PeriodMonth)}\n")
+        {
+            FontSize = 12.5,
             FontWeight = FontWeights.SemiBold
+        });
+        var maCqt = string.IsNullOrWhiteSpace(invoice.TaxAuthorityCode) ? "Đang chờ cấp mã CQT (Sandbox)" : invoice.TaxAuthorityCode;
+        var dueText = invoice.DueDate.HasValue ? invoice.DueDate.Value.ToString("dd/MM/yyyy") : invoice.IssuedAt.AddDays(15).ToString("dd/MM/yyyy");
+        header.Inlines.Add(new Run($"Mã của CQT: {maCqt}   ·   Hạn thanh toán: {dueText}")
+        {
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105))
         });
         doc.Blocks.Add(header);
 
@@ -142,13 +150,21 @@ public static class InvoiceDocumentBuilder
         AddSummaryRow(summaryGroup, "Tiền điện trước thuế:", CurrencyFormatter.FormatVnd(invoice.SubtotalVnd), false);
         AddSummaryRow(
             summaryGroup,
-            $"Thuế VAT mô phỏng ({CurrencyFormatter.FormatVatPercent(invoice.VatBasisPoints)}):",
+            $"Thuế giá trị gia tăng ({CurrencyFormatter.FormatVatPercent(invoice.VatBasisPoints)}):",
             CurrencyFormatter.FormatVnd(invoice.VatAmountVnd),
             false);
         AddSummaryRow(summaryGroup, "TỔNG TIỀN THANH TOÁN:", CurrencyFormatter.FormatVnd(invoice.TotalVnd), true);
 
         summaryTable.RowGroups.Add(summaryGroup);
         doc.Blocks.Add(summaryTable);
+
+        doc.Blocks.Add(new Paragraph(new Run(
+            $"Số tiền viết bằng chữ: {VietnameseNumberWords.ToVietnameseCurrencyWords(invoice.TotalVnd)}."))
+        {
+            FontStyle = FontStyles.Italic,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 10)
+        });
 
         var methodLabel = invoice.PaymentMethod switch
         {
@@ -170,13 +186,33 @@ public static class InvoiceDocumentBuilder
         // Khối thông tin chuyển khoản & mã QR minh họa (vector sắc nét, không phụ thuộc mạng)
         doc.Blocks.Add(BuildPaymentQrBlock(invoice));
 
+        var signedTimestamp = invoice.SignedAt ?? invoice.IssuedAt;
+        var signBorder = new Border
+        {
+            BorderBrush = new SolidColorBrush(Color.FromRgb(15, 118, 110)),
+            BorderThickness = new Thickness(1),
+            Background = new SolidColorBrush(Color.FromRgb(240, 253, 250)),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        signBorder.Child = new TextBlock
+        {
+            Text = $"✔ Signature Valid – Được ký số bởi: CHI NHÁNH ĐIỆN LỰC PROMAX (HSM SHA-256 Sandbox) · Ngày ký: {CurrencyFormatter.FormatDateTime(signedTimestamp)}",
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(15, 118, 110)),
+            TextWrapping = TextWrapping.Wrap
+        };
+        doc.Blocks.Add(new BlockUIContainer(signBorder));
+
         doc.Blocks.Add(new Paragraph(new Run(
-            "Ghi chú: Đây là phiếu tiền điện mô phỏng phục vụ đồ án môn học, không phải hóa đơn điện tử pháp lý."))
+            "Ghi chú: Bản thể hiện hóa đơn điện tử theo Nghị định 123/2020/NĐ-CP & Quyết định 2892/QĐ-BCT (mô phỏng nội bộ)."))
         {
             FontStyle = FontStyles.Italic,
-            FontSize = 11.5,
+            FontSize = 11,
             Foreground = Brushes.DimGray,
-            Margin = new Thickness(0, 12, 0, 0)
+            Margin = new Thickness(0, 10, 0, 0)
         });
 
         return doc;

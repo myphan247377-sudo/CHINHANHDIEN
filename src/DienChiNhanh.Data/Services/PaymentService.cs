@@ -50,6 +50,7 @@ public sealed class PaymentService
             };
 
             db.Payments.Add(payment);
+            invoice.InvoiceStatus = InvoiceStatus.Paid;
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
