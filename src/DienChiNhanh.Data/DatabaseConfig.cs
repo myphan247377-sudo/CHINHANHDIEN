@@ -5,11 +5,11 @@ using Microsoft.Data.SqlClient;
 namespace DienChiNhanh.Data;
 
 public sealed record DatabaseConnectionSettings(
-    string Server = ".",
-    string Database = "DienChiNhanh",
-    bool UseWindowsAuth = true,
-    string Username = "",
-    string Password = "",
+    string Server = "xphanvanmy.mssql.somee.com",
+    string Database = "xphanvanmy",
+    bool UseWindowsAuth = false,
+    string Username = "xphanvanmy_SQLLogin_1",
+    string Password = "hk9es1of8o",
     bool TrustServerCertificate = true,
     string ConnectionMode = "DirectSql",
     string ApiBaseUrl = "http://localhost:5088");
@@ -150,7 +150,7 @@ public static class DatabaseConfig
             IntegratedSecurity = settings.UseWindowsAuth,
             TrustServerCertificate = settings.TrustServerCertificate,
             MultipleActiveResultSets = true,
-            ConnectTimeout = 25
+            ConnectTimeout = 30
         };
 
         if (!settings.UseWindowsAuth)
