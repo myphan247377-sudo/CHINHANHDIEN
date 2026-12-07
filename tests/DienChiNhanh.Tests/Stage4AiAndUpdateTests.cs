@@ -479,24 +479,24 @@ public sealed class Stage4AiAndUpdateTests
         {
           "tag_name": "v4.1.0",
           "name": "Phát hành v4.1.0",
-          "html_url": "https://github.com/myphan732005-crypto/DIenChiNhanh/releases/tag/v4.1.0",
+          "html_url": "https://github.com/myphan247377-sudo/CHINHANHDIEN/releases/tag/v4.1.0",
           "body": "Cải tiến giao diện và trợ lý AI",
           "published_at": "2026-12-02T10:24:37Z",
           "assets": [
             {
               "name": "DienChiNhanh.Api.exe",
               "size": 57086585,
-              "browser_download_url": "https://github.com/myphan732005-crypto/DIenChiNhanh/releases/download/v4.1.0/DienChiNhanh.Api.exe"
+              "browser_download_url": "https://github.com/myphan247377-sudo/CHINHANHDIEN/releases/download/v4.1.0/DienChiNhanh.Api.exe"
             },
             {
               "name": "DienChiNhanh.Desktop.exe",
               "size": 72382129,
-              "browser_download_url": "https://github.com/myphan732005-crypto/DIenChiNhanh/releases/download/v4.1.0/DienChiNhanh.Desktop.exe"
+              "browser_download_url": "https://github.com/myphan247377-sudo/CHINHANHDIEN/releases/download/v4.1.0/DienChiNhanh.Desktop.exe"
             },
             {
               "name": "SHA256SUMS.txt",
               "size": 180,
-              "browser_download_url": "https://github.com/myphan732005-crypto/DIenChiNhanh/releases/download/v4.1.0/SHA256SUMS.txt"
+              "browser_download_url": "https://github.com/myphan247377-sudo/CHINHANHDIEN/releases/download/v4.1.0/SHA256SUMS.txt"
             }
           ]
         }
@@ -505,7 +505,7 @@ public sealed class Stage4AiAndUpdateTests
         var olderClient = UpdateVersionHelper.ParseGitHubReleaseJson(
             releaseJson,
             "4.0.0",
-            "https://github.com/myphan732005-crypto/DIenChiNhanh/releases");
+            "https://github.com/myphan247377-sudo/CHINHANHDIEN/releases");
 
         Assert.True(olderClient.HasUpdate);
         Assert.Equal("4.1.0", olderClient.LatestVersion);
@@ -517,7 +517,7 @@ public sealed class Stage4AiAndUpdateTests
         var sameClient = UpdateVersionHelper.ParseGitHubReleaseJson(
             releaseJson,
             "4.1.0",
-            "https://github.com/myphan732005-crypto/DIenChiNhanh/releases");
+            "https://github.com/myphan247377-sudo/CHINHANHDIEN/releases");
         Assert.False(sameClient.HasUpdate);
 
         // Setup.exe được ưu tiên hơn DienChiNhanh.Desktop.exe nếu cùng tồn tại trong Release
@@ -542,7 +542,7 @@ public sealed class Stage4AiAndUpdateTests
         var setupResult = UpdateVersionHelper.ParseGitHubReleaseJson(
             setupReleaseJson,
             "4.1.0",
-            "https://github.com/myphan732005-crypto/DIenChiNhanh/releases");
+            "https://github.com/myphan247377-sudo/CHINHANHDIEN/releases");
         Assert.Equal("DienChiNhanh-win-Setup.exe", setupResult.DownloadAssetName);
         Assert.Equal(75000000L, setupResult.DownloadSizeBytes);
     }
