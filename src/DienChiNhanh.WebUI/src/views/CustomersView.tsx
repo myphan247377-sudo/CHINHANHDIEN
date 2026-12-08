@@ -239,6 +239,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
     try {
       const res = await invoke<DeleteMeterResultDto>('customers.deleteMeter', {
         meterId: selectedItem.meterId,
+        force: true,
       });
       setConfirmDeleteOpen(false);
       onToast({
@@ -486,13 +487,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
                 </button>
                 <button
                   type="button"
-                  disabled={saving || selectedItem.hasReadingHistory}
+                  disabled={saving}
                   onClick={() => setConfirmDeleteOpen(true)}
-                  title={
-                    selectedItem.hasReadingHistory
-                      ? 'Công tơ đã có lịch sử ghi điện, không thể xóa vĩnh viễn (chỉ có thể Ngừng sử dụng).'
-                      : 'Xóa vĩnh viễn công tơ chưa phát sinh chỉ số'
-                  }
+                  title="Xóa vĩnh viễn khách hàng và toàn bộ dữ liệu liên quan"
                   className="h-7 px-2.5 rounded-md text-[11.5px] font-medium flex items-center gap-1 bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger)]/30 hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -722,13 +719,15 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
 
       <ConfirmModal
         open={confirmDeleteOpen}
-        title="Xóa vĩnh viễn công tơ"
+        title="Xóa vĩnh viễn khách hàng"
         message={
           selectedItem
-            ? `Bạn có chắc muốn XÓA vĩnh viễn công tơ ${selectedItem.meterSerialNumber} của hộ ${selectedItem.customerCode} (${selectedItem.fullName})?\n\nLưu ý: Nếu hộ này không còn công tơ nào khác, hồ sơ hộ cũng sẽ bị xóa. Công tơ đã có lịch sử ghi điện hoặc hóa đơn sẽ không thể xóa.`
+            ? selectedItem.hasReadingHistory
+              ? `Khách hàng ${selectedItem.customerCode} (${selectedItem.fullName}) ĐÃ CÓ lịch sử ghi điện / hóa đơn.\n\nNếu tiếp tục, hệ thống sẽ XÓA VĨNH VIỄN hồ sơ khách hàng, công tơ ${selectedItem.meterSerialNumber}, hợp đồng và toàn bộ chỉ số, hóa đơn, thanh toán liên quan. Thao tác này không thể hoàn tác!`
+              : `Bạn có chắc muốn XÓA vĩnh viễn khách hàng ${selectedItem.customerCode} (${selectedItem.fullName}) và công tơ ${selectedItem.meterSerialNumber}?`
             : ''
         }
-        confirmLabel="Xóa công tơ"
+        confirmLabel="Xóa khách hàng"
         variant="danger"
         busy={saving}
         onConfirm={() => void handleDeleteMeter()}

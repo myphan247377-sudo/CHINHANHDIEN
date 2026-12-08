@@ -187,7 +187,7 @@ api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFacto
     return Results.Ok(new
     {
         ok = true,
-        version = "5.0.1",
+        version = "5.0.2",
         server = settings.Server,
         database = settings.Database,
         dbConnected,
@@ -461,13 +461,14 @@ api.MapPatch("/meters/{meterId:int}/active", [Authorize(Policy = "MeterOps")] as
 
 api.MapDelete("/meters/{meterId:int}", [Authorize(Policy = "MeterOps")] async (
     int meterId,
+    bool? force,
     HttpContext ctx,
     CustomerMeterService customerService,
     AuditService auditService,
     IBranchRealtimeNotifier notifier) =>
 {
     var actor = JwtTokenService.ExtractActor(ctx.User);
-    var deleted = await customerService.DeleteMeterAsync(meterId);
+    var deleted = await customerService.DeleteMeterAsync(meterId, force ?? false);
     await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Meter.Delete", "Meter", deleted.MeterSerialNumber, deleted.Message);
     await notifier.NotifyChangedAsync("customers", deleted.Message, actor.Username);
     return Results.Ok(deleted);

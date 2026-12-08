@@ -494,6 +494,7 @@ public sealed class CustomerMeterService
 
     public async Task<DeleteMeterResultDto> DeleteMeterAsync(
         int meterId,
+        bool forceCascade = false,
         CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
@@ -509,19 +510,153 @@ public sealed class CustomerMeterService
             r => r.OldMeterId == meterId || r.NewMeterId == meterId,
             cancellationToken);
 
-        if (hasReadings || hasInvoices || hasReplacements)
+        if (!forceCascade && (hasReadings || hasInvoices || hasReplacements))
         {
             throw new DomainValidationException(
-                $"Công tơ '{meter.SerialNumber}' đã có lịch sử ghi điện, hóa đơn hoặc đổi công tơ nên không thể xóa vĩnh viễn. Vui lòng chọn 'Ngừng sử dụng' để bảo toàn dữ liệu lịch sử.");
+                $"Công tơ '{meter.SerialNumber}' đã có lịch sử ghi điện, hóa đơn hoặc đổi công tơ nên không thể xóa vĩnh viễn. Vui lòng chọn 'Ngừng sử dụng' hoặc bật chế độ xóa toàn bộ.");
         }
 
         var customerId = meter.CustomerId;
         var customerCode = meter.Customer.Code;
+        var customerName = meter.Customer.FullName;
         var serialNumber = meter.SerialNumber;
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
+            if (forceCascade)
+            {
+                var customerMeterIds = await db.Meters
+                    .Where(m => m.CustomerId == customerId)
+                    .Select(m => m.Id)
+                    .ToListAsync(cancellationToken);
+
+                var contractIds = await db.ElectricityContracts
+                    .Where(c => c.CustomerId == customerId)
+                    .Select(c => c.Id)
+                    .ToListAsync(cancellationToken);
+
+                var readingIds = await db.MeterReadings
+                    .Where(r => customerMeterIds.Contains(r.MeterId))
+                    .Select(r => r.Id)
+                    .ToListAsync(cancellationToken);
+
+                var invoiceIds = await db.Invoices
+                    .Where(i => customerMeterIds.Contains(i.MeterId)
+                        || (i.ContractId.HasValue && contractIds.Contains(i.ContractId.Value))
+                        || readingIds.Contains(i.MeterReadingId))
+                    .Select(i => i.Id)
+                    .ToListAsync(cancellationToken);
+
+                if (invoiceIds.Count > 0 || contractIds.Count > 0)
+                {
+                    var cutoffs = await db.CutoffOrders
+                        .Where(o => invoiceIds.Contains(o.InvoiceId)
+                            || (o.ContractId.HasValue && contractIds.Contains(o.ContractId.Value)))
+                        .ToListAsync(cancellationToken);
+                    db.CutoffOrders.RemoveRange(cutoffs);
+                }
+
+                var notifications = await db.NotificationLogs
+                    .Where(n => n.CustomerId == customerId
+                        || (n.InvoiceId.HasValue && invoiceIds.Contains(n.InvoiceId.Value)))
+                    .ToListAsync(cancellationToken);
+                db.NotificationLogs.RemoveRange(notifications);
+
+                if (invoiceIds.Count > 0)
+                {
+                    var payments = await db.Payments
+                        .Where(p => invoiceIds.Contains(p.InvoiceId))
+                        .ToListAsync(cancellationToken);
+                    db.Payments.RemoveRange(payments);
+                    await db.SaveChangesAsync(cancellationToken);
+
+                    // Xóa hóa đơn điều chỉnh/thay thế trước (self-referencing FK Restrict) rồi xóa hóa đơn gốc
+                    var childInvoices = await db.Invoices
+                        .Where(i => invoiceIds.Contains(i.Id) && i.OriginalInvoiceId != null)
+                        .ToListAsync(cancellationToken);
+                    if (childInvoices.Count > 0)
+                    {
+                        db.Invoices.RemoveRange(childInvoices);
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
+
+                    var remainingInvoices = await db.Invoices
+                        .Where(i => invoiceIds.Contains(i.Id))
+                        .ToListAsync(cancellationToken);
+                    if (remainingInvoices.Count > 0)
+                    {
+                        db.Invoices.RemoveRange(remainingInvoices);
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
+                }
+
+                if (readingIds.Count > 0)
+                {
+                    var tickets = await db.InspectionTickets
+                        .Where(t => readingIds.Contains(t.MeterReadingId))
+                        .ToListAsync(cancellationToken);
+                    db.InspectionTickets.RemoveRange(tickets);
+
+                    var readings = await db.MeterReadings
+                        .Where(r => readingIds.Contains(r.Id))
+                        .ToListAsync(cancellationToken);
+                    db.MeterReadings.RemoveRange(readings);
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+
+                var replacements = await db.MeterReplacements
+                    .Where(r => r.CustomerId == customerId
+                        || customerMeterIds.Contains(r.OldMeterId)
+                        || customerMeterIds.Contains(r.NewMeterId))
+                    .ToListAsync(cancellationToken);
+                if (replacements.Count > 0)
+                {
+                    db.MeterReplacements.RemoveRange(replacements);
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+
+                var requests = await db.CustomerRequests
+                    .Where(r => r.CustomerId == customerId)
+                    .ToListAsync(cancellationToken);
+                db.CustomerRequests.RemoveRange(requests);
+
+                var linkedUsers = await db.AppUsers
+                    .Where(u => u.CustomerId == customerId)
+                    .ToListAsync(cancellationToken);
+                foreach (var u in linkedUsers)
+                {
+                    u.CustomerId = null;
+                }
+
+                var metersToRemove = await db.Meters
+                    .Where(m => m.CustomerId == customerId)
+                    .ToListAsync(cancellationToken);
+                db.Meters.RemoveRange(metersToRemove);
+                await db.SaveChangesAsync(cancellationToken);
+
+                if (contractIds.Count > 0)
+                {
+                    var contracts = await db.ElectricityContracts
+                        .Where(c => contractIds.Contains(c.Id))
+                        .ToListAsync(cancellationToken);
+                    db.ElectricityContracts.RemoveRange(contracts);
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+
+                db.Customers.Remove(meter.Customer);
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+
+                return new DeleteMeterResultDto(
+                    MeterId: meterId,
+                    CustomerId: customerId,
+                    CustomerCode: customerCode,
+                    MeterSerialNumber: serialNumber,
+                    CustomerAlsoDeleted: true,
+                    Message: $"Đã xóa vĩnh viễn khách hàng {customerCode} ({customerName}) cùng toàn bộ dữ liệu liên quan.");
+            }
+
             db.Meters.Remove(meter);
             await db.SaveChangesAsync(cancellationToken);
 
@@ -531,6 +666,39 @@ public sealed class CustomerMeterService
             var customerAlsoDeleted = false;
             if (!hasOtherMeters && !hasCustomerReplacements)
             {
+                var linkedUsers = await db.AppUsers
+                    .Where(u => u.CustomerId == customerId)
+                    .ToListAsync(cancellationToken);
+                foreach (var u in linkedUsers)
+                {
+                    u.CustomerId = null;
+                }
+
+                var requests = await db.CustomerRequests
+                    .Where(r => r.CustomerId == customerId)
+                    .ToListAsync(cancellationToken);
+                db.CustomerRequests.RemoveRange(requests);
+
+                var notifications = await db.NotificationLogs
+                    .Where(n => n.CustomerId == customerId)
+                    .ToListAsync(cancellationToken);
+                db.NotificationLogs.RemoveRange(notifications);
+
+                var contracts = await db.ElectricityContracts
+                    .Where(c => c.CustomerId == customerId)
+                    .ToListAsync(cancellationToken);
+                if (contracts.Count > 0)
+                {
+                    var cIds = contracts.Select(c => c.Id).ToList();
+                    var cutoffs = await db.CutoffOrders
+                        .Where(o => o.ContractId.HasValue && cIds.Contains(o.ContractId.Value))
+                        .ToListAsync(cancellationToken);
+                    db.CutoffOrders.RemoveRange(cutoffs);
+                    db.ElectricityContracts.RemoveRange(contracts);
+                }
+
+                await db.SaveChangesAsync(cancellationToken);
+
                 db.Customers.Remove(meter.Customer);
                 await db.SaveChangesAsync(cancellationToken);
                 customerAlsoDeleted = true;

@@ -164,8 +164,8 @@ public sealed class BranchApiClient : IDisposable, IAsyncDisposable
     public Task SetMeterActiveAsync(int meterId, bool isActive) =>
         SendJsonAsync<JsonElement>(HttpMethod.Patch, $"/api/meters/{meterId}/active", new { isActive });
 
-    public Task<DeleteMeterResultDto> DeleteMeterAsync(int meterId) =>
-        SendJsonAsync<DeleteMeterResultDto>(HttpMethod.Delete, $"/api/meters/{meterId}");
+    public Task<DeleteMeterResultDto> DeleteMeterAsync(int meterId, bool force = false) =>
+        SendJsonAsync<DeleteMeterResultDto>(HttpMethod.Delete, $"/api/meters/{meterId}{(force ? "?force=true" : string.Empty)}");
 
     public Task<MeterReplacementDto> ReplaceMeterAsync(ReplaceMeterRequest req) =>
         SendJsonAsync<MeterReplacementDto>(HttpMethod.Post, "/api/meters/replace", req);

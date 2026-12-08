@@ -287,6 +287,59 @@ public sealed class Stage4AiAndUpdateTests
     }
 
     [Fact]
+    public async Task CustomerMeterService_DeleteMeter_ForceCascadeDeletesCustomerWithHistoryAndContracts()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        var customerService = new CustomerMeterService(scope.ContextFactory);
+        var readingService = new ReadingService(scope.ContextFactory);
+        var invoiceService = new InvoiceService(scope.ContextFactory);
+        var paymentService = new PaymentService(scope.ContextFactory);
+
+        // 1. Khách hàng mẫu có hợp đồng nhưng chưa có chỉ số (PE01001296) -> xóa thường vẫn được và tự xóa hợp đồng
+        var unusedSeed = Assert.Single(await customerService.SearchAsync("PE01001296"));
+        var unusedDeleted = await customerService.DeleteMeterAsync(unusedSeed.MeterId);
+        Assert.True(unusedDeleted.CustomerAlsoDeleted);
+        Assert.Empty(await customerService.SearchAsync("PE01001296"));
+
+        // 2. Khách hàng PE01001289 (gắn với tài khoản 'khachhang', hợp đồng, chỉ số, hóa đơn và thanh toán) -> force=true qua API
+        var kh = Assert.Single(await customerService.SearchAsync("PE01001289"));
+        var reading = await readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 11, kh.InitialIndex + 100);
+        var invoice = await invoiceService.IssueAsync(reading.Id);
+        await paymentService.RecordFullPaymentAsync(invoice.InvoiceId, note: "Thanh toán trước khi test xóa");
+
+        var dynamicFactory = (DynamicAppDbContextFactory)scope.ContextFactory;
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<DynamicAppDbContextFactory>();
+                services.RemoveAll<IDbContextFactory<AppDbContext>>();
+                services.AddSingleton(dynamicFactory);
+                services.AddSingleton<IDbContextFactory<AppDbContext>>(dynamicFactory);
+            });
+        });
+
+        using var adminClient = factory.CreateClient();
+        var loginRes = await adminClient.PostAsJsonAsync("/api/auth/login", new { username = "admin", password = "admin123" });
+        var token = (await loginRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("token").GetString();
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var forceDeleteRes = await adminClient.DeleteAsync($"/api/meters/{kh.MeterId}?force=true");
+        Assert.Equal(HttpStatusCode.OK, forceDeleteRes.StatusCode);
+
+        var forceResult = await forceDeleteRes.Content.ReadFromJsonAsync<DeleteMeterResultDto>(JsonOptions);
+        Assert.NotNull(forceResult);
+        Assert.True(forceResult!.CustomerAlsoDeleted);
+        Assert.Empty(await customerService.SearchAsync("PE01001289"));
+
+        await using var verifyDb = await scope.ContextFactory.CreateDbContextAsync();
+        Assert.Null(await verifyDb.Customers.FirstOrDefaultAsync(c => c.Code == "PE01001289"));
+        var linkedUser = await verifyDb.AppUsers.FirstOrDefaultAsync(u => u.Username == "khachhang");
+        Assert.NotNull(linkedUser);
+        Assert.Null(linkedUser!.CustomerId);
+    }
+
+    [Fact]
     public void AiProviderHelper_NormalizesOpenAiEndpointAndParsesModels()
     {
         Assert.Equal("https://api.xingchiapi.com", GeminiApiHelper.NormalizeOpenAiBaseUrl("https://api.xingchiapi.com/"));

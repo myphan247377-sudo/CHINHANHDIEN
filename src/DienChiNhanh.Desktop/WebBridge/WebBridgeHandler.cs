@@ -587,12 +587,13 @@ public sealed class WebBridgeHandler
             {
                 var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader);
                 var meterId = GetInt(p, "meterId");
+                var force = GetBool(p, "force", false);
                 if (IsApiMode)
                 {
-                    return await _apiClient.DeleteMeterAsync(meterId);
+                    return await _apiClient.DeleteMeterAsync(meterId, force);
                 }
 
-                var deleted = await _customerService.DeleteMeterAsync(meterId);
+                var deleted = await _customerService.DeleteMeterAsync(meterId, force);
                 await LogActorAsync(
                     actor,
                     "Meter.Delete",
