@@ -49,6 +49,7 @@ public sealed class AuthService
 
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var user = await db.AppUsers
+            .Include(u => u.Customer)
             .FirstOrDefaultAsync(u => u.Username.ToLower() == normalized, cancellationToken);
 
         if (user is null)
@@ -94,6 +95,14 @@ public sealed class AuthService
         var refreshToken = GenerateRefreshToken();
         var refreshExpiry = nowUtc.AddDays(7);
 
+        if (user.Role == UserRole.Customer &&
+            (!user.CustomerId.HasValue || user.Customer is null || !user.Customer.IsActive))
+        {
+            throw new DomainValidationException(
+                "Tài khoản khách hàng chưa được gắn với hộ đang mua điện tại chi nhánh hoặc hộ đã ngừng sử dụng.",
+                "Username");
+        }
+
         user.FailedLoginCount = 0;
         user.LockoutEndUtc = null;
         user.RefreshToken = refreshToken;
@@ -115,12 +124,21 @@ public sealed class AuthService
 
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var user = await db.AppUsers
+            .Include(u => u.Customer)
             .FirstOrDefaultAsync(u => u.RefreshToken == token, cancellationToken);
 
         if (user is null || !user.IsActive ||
             !user.RefreshTokenExpiryUtc.HasValue || user.RefreshTokenExpiryUtc.Value <= DateTime.UtcNow)
         {
             throw new DomainValidationException("Phiên làm mới đã hết hạn hoặc không hợp lệ.", "RefreshToken");
+        }
+
+        if (user.Role == UserRole.Customer &&
+            (!user.CustomerId.HasValue || user.Customer is null || !user.Customer.IsActive))
+        {
+            throw new DomainValidationException(
+                "Tài khoản khách hàng chưa được gắn với hộ đang mua điện hợp lệ.",
+                "RefreshToken");
         }
 
         var newToken = GenerateRefreshToken();
@@ -137,6 +155,7 @@ public sealed class AuthService
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var users = await db.AppUsers
             .AsNoTracking()
+            .Include(u => u.Customer)
             .OrderBy(u => u.Role)
             .ThenBy(u => u.Username)
             .ToListAsync(cancellationToken);
@@ -156,12 +175,52 @@ public sealed class AuthService
             throw new DomainValidationException("Tên đăng nhập phải có ít nhất 3 ký tự.", "Username");
         }
 
-        if (string.IsNullOrWhiteSpace(fullName))
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        Customer? linkedCustomer = null;
+        if (request.Role == UserRole.Customer)
+        {
+            if (!request.CustomerId.HasValue)
+            {
+                throw new DomainValidationException(
+                    "Mỗi tài khoản khách hàng bắt buộc phải gắn với 1 khách hàng đang mua điện tại chi nhánh.",
+                    "CustomerId");
+            }
+
+            linkedCustomer = await db.Customers
+                .FirstOrDefaultAsync(c => c.Id == request.CustomerId.Value, cancellationToken);
+
+            if (linkedCustomer is null || !linkedCustomer.IsActive)
+            {
+                throw new DomainValidationException(
+                    "Khách hàng được chọn không tồn tại hoặc đã ngừng mua điện tại chi nhánh.",
+                    "CustomerId");
+            }
+
+            var conflictingUser = await db.AppUsers
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    u => u.Role == UserRole.Customer &&
+                         u.CustomerId == linkedCustomer.Id &&
+                         (!request.Id.HasValue || u.Id != request.Id.Value),
+                    cancellationToken);
+
+            if (conflictingUser is not null)
+            {
+                throw new DomainValidationException(
+                    $"Khách hàng '{linkedCustomer.Code} – {linkedCustomer.FullName}' đã được gắn cho tài khoản '{conflictingUser.Username}'. Mỗi khách hàng chỉ có 1 tài khoản đăng nhập.",
+                    "CustomerId");
+            }
+
+            if (string.IsNullOrWhiteSpace(fullName))
+            {
+                fullName = linkedCustomer.FullName;
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(fullName))
         {
             throw new DomainValidationException("Họ tên nhân viên không được để trống.", "FullName");
         }
-
-        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
 
         var duplicate = await db.AppUsers.AnyAsync(
             u => u.Username.ToLower() == username && (!request.Id.HasValue || u.Id != request.Id.Value),
@@ -174,7 +233,9 @@ public sealed class AuthService
         AppUser entity;
         if (request.Id.HasValue)
         {
-            entity = await db.AppUsers.FirstOrDefaultAsync(u => u.Id == request.Id.Value, cancellationToken)
+            entity = await db.AppUsers
+                .Include(u => u.Customer)
+                .FirstOrDefaultAsync(u => u.Id == request.Id.Value, cancellationToken)
                 ?? throw new DomainValidationException("Không tìm thấy tài khoản cần cập nhật.");
 
             if (entity.Role == UserRole.Admin && request.Role != UserRole.Admin)
@@ -191,6 +252,8 @@ public sealed class AuthService
             entity.Username = username;
             entity.FullName = fullName;
             entity.Role = request.Role;
+            entity.CustomerId = linkedCustomer?.Id;
+            entity.Customer = linkedCustomer;
 
             if (!string.IsNullOrWhiteSpace(request.Password))
             {
@@ -215,6 +278,8 @@ public sealed class AuthService
                 FullName = fullName,
                 PasswordHash = PasswordHasher.HashPassword(request.Password),
                 Role = request.Role,
+                CustomerId = linkedCustomer?.Id,
+                Customer = linkedCustomer,
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow
             };
@@ -232,7 +297,9 @@ public sealed class AuthService
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
 
-        var user = await db.AppUsers.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken)
+        var user = await db.AppUsers
+            .Include(u => u.Customer)
+            .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken)
             ?? throw new DomainValidationException("Không tìm thấy tài khoản.");
 
         if (!isActive && user.Role == UserRole.Admin)
@@ -246,6 +313,14 @@ public sealed class AuthService
             }
         }
 
+        if (isActive && user.Role == UserRole.Customer &&
+            (!user.CustomerId.HasValue || user.Customer is null || !user.Customer.IsActive))
+        {
+            throw new DomainValidationException(
+                "Không thể mở khóa tài khoản khách hàng khi chưa gắn với hộ đang mua điện tại chi nhánh.",
+                "CustomerId");
+        }
+
         user.IsActive = isActive;
         if (isActive)
         {
@@ -253,6 +328,36 @@ public sealed class AuthService
             user.LockoutEndUtc = null;
         }
 
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task DeleteUserAsync(
+        int userId,
+        int? currentActorUserId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (currentActorUserId.HasValue && currentActorUserId.Value == userId)
+        {
+            throw new DomainValidationException("Không thể tự xóa tài khoản đang đăng nhập.");
+        }
+
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var user = await db.AppUsers.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken)
+            ?? throw new DomainValidationException("Không tìm thấy tài khoản cần xóa.");
+
+        if (user.Role == UserRole.Admin)
+        {
+            var otherAdmins = await db.AppUsers.CountAsync(
+                u => u.Id != user.Id && u.IsActive && u.Role == UserRole.Admin,
+                cancellationToken);
+            if (otherAdmins == 0)
+            {
+                throw new DomainValidationException("Không thể xóa tài khoản Quản trị viên duy nhất đang hoạt động.");
+            }
+        }
+
+        db.AppUsers.Remove(user);
         await db.SaveChangesAsync(cancellationToken);
     }
 
@@ -269,5 +374,8 @@ public sealed class AuthService
             FullName: user.FullName,
             Role: user.Role,
             IsActive: user.IsActive,
-            CreatedAt: user.CreatedAt);
+            CreatedAt: user.CreatedAt,
+            CustomerId: user.CustomerId,
+            CustomerCode: user.Customer?.Code,
+            CustomerName: user.Customer?.FullName);
 }

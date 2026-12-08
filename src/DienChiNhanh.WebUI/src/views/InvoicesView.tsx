@@ -31,6 +31,7 @@ import {
   PaymentMethod,
   PaymentResultDto,
   ToastItem,
+  UserDto,
   UserRole,
 } from '../lib/types';
 import { PeriodPicker } from '../components/PeriodPicker';
@@ -38,6 +39,7 @@ import { ConfirmModal } from '../components/ConfirmModal';
 
 interface InvoicesViewProps {
   userRole: UserRole;
+  currentUser?: UserDto | null;
   focusNav: InvoiceFocusNav | null;
   onClearFocusNav: () => void;
   onToast: (toast: Omit<ToastItem, 'id'>) => void;
@@ -69,6 +71,7 @@ function formatPaymentMethodText(method: PaymentMethod | null | undefined): stri
 
 export const InvoicesView: React.FC<InvoicesViewProps> = ({
   userRole,
+  currentUser,
   focusNav,
   onClearFocusNav,
   onToast,
@@ -305,10 +308,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[17px] font-semibold tracking-tight text-[var(--text-primary)]">
-            4. Hóa đơn &amp; thu tiền
+            {userRole === 'Customer' ? 'Hóa đơn tiền điện của tôi' : '4. Hóa đơn & thu tiền'}
           </h1>
           <p className="text-[12px] text-[var(--text-muted)]">
-            Xem trước bảng tính bậc thang, phát hành hóa đơn snapshot bất biến, thu tiền đa hình thức và in phiếu A4.
+            {userRole === 'Customer' && currentUser?.customerCode
+              ? `Hộ đang gắn: ${currentUser.customerCode} – ${currentUser.customerName} (chỉ hiển thị hóa đơn thuộc hộ của bạn).`
+              : 'Xem trước bảng tính bậc thang, phát hành hóa đơn snapshot bất biến, thu tiền đa hình thức và in phiếu A4.'}
           </p>
         </div>
 

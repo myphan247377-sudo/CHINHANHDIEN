@@ -511,6 +511,26 @@ public sealed class WebBridgeHandler
                 return new { ok = true };
             }
 
+            case "users.delete":
+            {
+                var actor = RequireRoles(UserRole.Admin);
+                var userId = GetInt(p, "userId");
+                if (IsApiMode)
+                {
+                    await _apiClient.DeleteUserAsync(userId);
+                    return new { ok = true };
+                }
+
+                await _authService.DeleteUserAsync(userId, actor.Id);
+                await LogActorAsync(
+                    actor,
+                    "User.Delete",
+                    "AppUser",
+                    userId.ToString(),
+                    $"Xóa vĩnh viễn tài khoản ID={userId}.");
+                return new { ok = true };
+            }
+
             case "audit.list":
             {
                 RequireRoles(UserRole.Admin);
@@ -812,32 +832,50 @@ public sealed class WebBridgeHandler
 
             case "invoices.list":
             {
-                RequireAuthenticated();
+                var actor = RequireAuthenticated();
+                int? onlyCustomerId = null;
+                if (actor.Role == UserRole.Customer)
+                {
+                    onlyCustomerId = actor.CustomerId
+                        ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+                }
                 var year = GetInt(p, "year");
                 var month = GetInt(p, "month");
                 var searchText = GetString(p, "searchText");
                 var filter = GetEnum(p, "filter", InvoiceListFilter.All);
                 return IsApiMode
                     ? await _apiClient.GetInvoicesAsync(year, month, searchText, filter)
-                    : await _invoiceService.GetItemsByPeriodAsync(year, month, searchText, filter);
+                    : await _invoiceService.GetItemsByPeriodAsync(year, month, searchText, filter, onlyCustomerId);
             }
 
             case "invoices.preview":
             {
-                RequireAuthenticated();
+                var actor = RequireAuthenticated();
+                int? onlyCustomerId = null;
+                if (actor.Role == UserRole.Customer)
+                {
+                    onlyCustomerId = actor.CustomerId
+                        ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+                }
                 var readingId = GetInt(p, "readingId");
                 return IsApiMode
                     ? await _apiClient.PreviewInvoiceAsync(readingId)
-                    : await _invoiceService.PreviewByReadingAsync(readingId);
+                    : await _invoiceService.PreviewByReadingAsync(readingId, onlyCustomerId);
             }
 
             case "invoices.detail":
             {
-                RequireAuthenticated();
+                var actor = RequireAuthenticated();
+                int? onlyCustomerId = null;
+                if (actor.Role == UserRole.Customer)
+                {
+                    onlyCustomerId = actor.CustomerId
+                        ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+                }
                 var invoiceId = GetInt(p, "invoiceId");
                 return IsApiMode
                     ? await _apiClient.GetInvoiceDetailAsync(invoiceId)
-                    : await _invoiceService.GetDetailAsync(invoiceId);
+                    : await _invoiceService.GetDetailAsync(invoiceId, onlyCustomerId);
             }
 
             case "invoices.issue":
@@ -884,11 +922,17 @@ public sealed class WebBridgeHandler
 
             case "invoices.printNative":
             {
-                RequireAuthenticated();
+                var actor = RequireAuthenticated();
+                int? onlyCustomerId = null;
+                if (actor.Role == UserRole.Customer)
+                {
+                    onlyCustomerId = actor.CustomerId
+                        ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+                }
                 var invoiceId = GetInt(p, "invoiceId");
                 var detail = (IsApiMode
                     ? await _apiClient.GetInvoiceDetailAsync(invoiceId)
-                    : await _invoiceService.GetDetailAsync(invoiceId))
+                    : await _invoiceService.GetDetailAsync(invoiceId, onlyCustomerId))
                     ?? throw new DomainValidationException("Không tìm thấy hóa đơn để xem bản in.");
                 RunOnUiThread(() => _dialogService.ShowInvoicePrintPreview(detail));
                 return new { ok = true };

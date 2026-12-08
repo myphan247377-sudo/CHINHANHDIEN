@@ -91,6 +91,12 @@ public sealed class JwtTokenService
         return (username, fullName, FormatRoleLabel(role), role);
     }
 
+    public static int? ExtractUserId(ClaimsPrincipal user) =>
+        int.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : null;
+
+    public static int? ExtractCustomerId(ClaimsPrincipal user) =>
+        int.TryParse(user.FindFirst("customerId")?.Value, out var id) ? id : null;
+
     public static string FormatRoleLabel(UserRole role) => role switch
     {
         UserRole.Admin => "Quản trị viên",

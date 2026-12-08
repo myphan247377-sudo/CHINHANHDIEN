@@ -627,6 +627,10 @@ public sealed class CustomerMeterService
                 foreach (var u in linkedUsers)
                 {
                     u.CustomerId = null;
+                    if (u.Role == UserRole.Customer)
+                    {
+                        u.IsActive = false;
+                    }
                 }
 
                 var metersToRemove = await db.Meters
@@ -672,6 +676,10 @@ public sealed class CustomerMeterService
                 foreach (var u in linkedUsers)
                 {
                     u.CustomerId = null;
+                    if (u.Role == UserRole.Customer)
+                    {
+                        u.IsActive = false;
+                    }
                 }
 
                 var requests = await db.CustomerRequests

@@ -44,6 +44,9 @@ export interface UserDto {
   role: UserRole;
   isActive: boolean;
   createdAt: string;
+  customerId?: number | null;
+  customerCode?: string | null;
+  customerName?: string | null;
 }
 
 export interface AuditLogDto {

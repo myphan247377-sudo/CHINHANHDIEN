@@ -187,7 +187,7 @@ api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFacto
     return Results.Ok(new
     {
         ok = true,
-        version = "5.0.2",
+        version = "5.0.3",
         server = settings.Server,
         database = settings.Database,
         dbConnected,
@@ -289,7 +289,7 @@ api.MapPost("/auth/login", [AllowAnonymous] async (
     try
     {
         var (user, refreshToken, refreshExpiresUtc) = await authService.AuthenticateWithRefreshAsync(req.Username, req.Password);
-        var (token, expiresAtUtc) = jwtService.GenerateToken(user);
+        var (token, expiresAtUtc) = jwtService.GenerateToken(user, user.CustomerId);
 
         await auditService.LogAsync(
             user.Username,
@@ -364,6 +364,7 @@ api.MapGet("/auth/session", [Authorize] async (
     await using var db = dbFactory.CreateDbContext();
     var dbUser = await db.AppUsers
         .AsNoTracking()
+        .Include(u => u.Customer)
         .FirstOrDefaultAsync(u => u.Username == actor.Username);
 
     if (dbUser is null || !dbUser.IsActive)
@@ -377,7 +378,10 @@ api.MapGet("/auth/session", [Authorize] async (
         dbUser.FullName,
         dbUser.Role,
         dbUser.IsActive,
-        dbUser.CreatedAt));
+        dbUser.CreatedAt,
+        dbUser.CustomerId,
+        dbUser.Customer?.Code,
+        dbUser.Customer?.FullName));
 });
 
 api.MapGet("/users", [Authorize(Policy = "AdminOnly")] (AuthService authService) =>
@@ -410,6 +414,22 @@ api.MapPatch("/users/{userId:int}/active", [Authorize(Policy = "AdminOnly")] asy
     await authService.SetUserActiveAsync(userId, req.IsActive);
     var summary = $"{(req.IsActive ? "Kích hoạt lại" : "Khóa")} tài khoản ID={userId}.";
     await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "User.SetActive", "AppUser", userId.ToString(), summary);
+    await notifier.NotifyChangedAsync("users", summary, actor.Username);
+    return Results.Ok(new { ok = true });
+});
+
+api.MapDelete("/users/{userId:int}", [Authorize(Policy = "AdminOnly")] async (
+    int userId,
+    HttpContext ctx,
+    AuthService authService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var actorUserId = JwtTokenService.ExtractUserId(ctx.User);
+    await authService.DeleteUserAsync(userId, actorUserId);
+    var summary = $"Xóa vĩnh viễn tài khoản ID={userId}.";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "User.Delete", "AppUser", userId.ToString(), summary);
     await notifier.NotifyChangedAsync("users", summary, actor.Username);
     return Results.Ok(new { ok = true });
 });
@@ -574,14 +594,45 @@ api.MapGet("/invoices", [Authorize] (
     int month,
     string? searchText,
     InvoiceListFilter? filter,
+    HttpContext ctx,
     InvoiceService invoiceService) =>
-    invoiceService.GetItemsByPeriodAsync(year, month, searchText, filter ?? InvoiceListFilter.All));
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    int? onlyCustomerId = null;
+    if (actor.Role == UserRole.Customer)
+    {
+        onlyCustomerId = JwtTokenService.ExtractCustomerId(ctx.User)
+            ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+    }
 
-api.MapGet("/invoices/preview/{readingId:int}", [Authorize] (int readingId, InvoiceService invoiceService) =>
-    invoiceService.PreviewByReadingAsync(readingId));
+    return invoiceService.GetItemsByPeriodAsync(year, month, searchText, filter ?? InvoiceListFilter.All, onlyCustomerId);
+});
 
-api.MapGet("/invoices/{invoiceId:int}", [Authorize] (int invoiceId, InvoiceService invoiceService) =>
-    invoiceService.GetDetailAsync(invoiceId));
+api.MapGet("/invoices/preview/{readingId:int}", [Authorize] (int readingId, HttpContext ctx, InvoiceService invoiceService) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    int? onlyCustomerId = null;
+    if (actor.Role == UserRole.Customer)
+    {
+        onlyCustomerId = JwtTokenService.ExtractCustomerId(ctx.User)
+            ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+    }
+
+    return invoiceService.PreviewByReadingAsync(readingId, onlyCustomerId);
+});
+
+api.MapGet("/invoices/{invoiceId:int}", [Authorize] (int invoiceId, HttpContext ctx, InvoiceService invoiceService) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    int? onlyCustomerId = null;
+    if (actor.Role == UserRole.Customer)
+    {
+        onlyCustomerId = JwtTokenService.ExtractCustomerId(ctx.User)
+            ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+    }
+
+    return invoiceService.GetDetailAsync(invoiceId, onlyCustomerId);
+});
 
 api.MapPost("/invoices/issue", [Authorize(Policy = "BillingOps")] async (
     IssueInvoiceApiRequest req,
@@ -676,7 +727,7 @@ v1.MapPost("/auth/login", [AllowAnonymous] async (
     try
     {
         var (user, refreshToken, refreshExpiresUtc) = await authService.AuthenticateWithRefreshAsync(req.Username, req.Password);
-        var (token, expiresAtUtc) = jwtService.GenerateToken(user);
+        var (token, expiresAtUtc) = jwtService.GenerateToken(user, user.CustomerId);
 
         await auditService.LogAsync(
             user.Username,
@@ -725,7 +776,7 @@ v1.MapPost("/auth/refresh", [AllowAnonymous] async (
     JwtTokenService jwtService) =>
 {
     var (user, refreshToken, refreshExpiresUtc) = await authService.RefreshTokenAsync(req.RefreshToken);
-    var (token, expiresAtUtc) = jwtService.GenerateToken(user);
+    var (token, expiresAtUtc) = jwtService.GenerateToken(user, user.CustomerId);
     return Results.Ok(new
     {
         user,

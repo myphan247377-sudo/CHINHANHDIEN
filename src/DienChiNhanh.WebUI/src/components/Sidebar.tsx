@@ -36,7 +36,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     label: 'Tổng quan chi nhánh',
     shortLabel: 'Tổng quan',
     description: 'Biểu đồ 6 kỳ, sản lượng, doanh thu & cảnh báo',
-    allowedRoles: ['Admin', 'BranchDirector', 'MeterReader', 'BillingClerk', 'Cashier', 'Customer'],
+    allowedRoles: ['Admin', 'BranchDirector', 'MeterReader', 'BillingClerk', 'Cashier'],
     icon: LayoutDashboard,
   },
   {

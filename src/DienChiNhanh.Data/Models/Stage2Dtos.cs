@@ -8,14 +8,18 @@ public sealed record UserDto(
     string FullName,
     UserRole Role,
     bool IsActive,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    int? CustomerId = null,
+    string? CustomerCode = null,
+    string? CustomerName = null);
 
 public sealed record SaveUserRequest(
     int? Id,
     string Username,
     string FullName,
     UserRole Role,
-    string? Password);
+    string? Password,
+    int? CustomerId = null);
 
 public sealed record AuditLogDto(
     int Id,

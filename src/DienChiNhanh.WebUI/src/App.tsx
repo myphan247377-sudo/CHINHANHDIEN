@@ -129,7 +129,10 @@ export const App: React.FC = () => {
 
     void invoke<UserDto | null>('auth.getSession')
       .then((user) => {
-        if (user) setCurrentUser(user);
+        if (user) {
+          setCurrentUser(user);
+          if (user.role === 'Customer') setActiveTab('invoices');
+        }
       })
       .catch(() => {});
 
@@ -284,7 +287,7 @@ export const App: React.FC = () => {
 
   const handleLoginSuccess = useCallback((user: UserDto) => {
     setCurrentUser(user);
-    setActiveTab('dashboard');
+    setActiveTab(user.role === 'Customer' ? 'invoices' : 'dashboard');
     setDataRefreshKey((k) => k + 1);
   }, []);
 
@@ -447,6 +450,7 @@ export const App: React.FC = () => {
                 {activeTab === 'invoices' && (
                   <InvoicesView
                     userRole={currentUser.role}
+                    currentUser={currentUser}
                     focusNav={invoiceFocusNav}
                     onClearFocusNav={() => setInvoiceFocusNav(null)}
                     onToast={pushToast}

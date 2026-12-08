@@ -9,10 +9,12 @@ import {
   Unlock,
   Search,
   Loader2,
+  Trash2,
 } from 'lucide-react';
 import { BridgeError, invoke } from '../lib/bridge';
 import { formatDateTime } from '../lib/format';
-import { AuditLogDto, ToastItem, UserDto, UserRole } from '../lib/types';
+import { AuditLogDto, CustomerMeterDto, ToastItem, UserDto, UserRole } from '../lib/types';
+import { ConfirmModal } from '../components/ConfirmModal';
 
 interface AdminViewProps {
   currentUser: UserDto;
@@ -25,7 +27,7 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: 'MeterReader', label: 'Nhân viên ghi điện (Hộ, Ghi điện & AMR)' },
   { value: 'BillingClerk', label: 'Nhân viên kinh doanh (Hợp đồng & Phát hành HĐĐT)' },
   { value: 'Cashier', label: 'Thu ngân (VietQR, Quầy & Đối soát)' },
-  { value: 'Customer', label: 'Khách hàng (Tra cứu hóa đơn)' },
+  { value: 'Customer', label: 'Khách hàng (Gắn 1-1 với hộ mua điện)' },
 ];
 
 export function formatRoleName(role: UserRole): string {
@@ -52,20 +54,33 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
 
   // Users state
   const [users, setUsers] = useState<UserDto[]>([]);
+  const [activeCustomers, setActiveCustomers] = useState<CustomerMeterDto[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState<UserRole>('MeterReader');
+  const [customerId, setCustomerId] = useState<number | null>(null);
   const [password, setPassword] = useState('');
   const [userFormError, setUserFormError] = useState<string | null>(null);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [savingUser, setSavingUser] = useState(false);
+  const [confirmDeleteUserOpen, setConfirmDeleteUserOpen] = useState(false);
 
   // Audit state
   const [logs, setLogs] = useState<AuditLogDto[]>([]);
   const [auditSearch, setAuditSearch] = useState('');
   const [loadingAudit, setLoadingAudit] = useState(false);
+
+  const uniqueActiveCustomers = React.useMemo(() => {
+    const map = new Map<number, CustomerMeterDto>();
+    for (const c of activeCustomers) {
+      if (!map.has(c.customerId)) {
+        map.set(c.customerId, c);
+      }
+    }
+    return Array.from(map.values());
+  }, [activeCustomers]);
 
   const populateUser = useCallback((u: UserDto) => {
     setSelectedUserId(u.id);
@@ -73,6 +88,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
     setUsername(u.username);
     setFullName(u.fullName);
     setRole(u.role);
+    setCustomerId(u.customerId ?? null);
     setPassword('');
     setUserFormError(null);
   }, []);
@@ -83,6 +99,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
     setUsername('');
     setFullName('');
     setRole('MeterReader');
+    setCustomerId(null);
     setPassword('');
     setUserFormError(null);
   };
@@ -91,8 +108,12 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
     async (keepId?: number | null) => {
       setLoadingUsers(true);
       try {
-        const list = await invoke<UserDto[]>('users.list');
+        const [list, custs] = await Promise.all([
+          invoke<UserDto[]>('users.list'),
+          invoke<CustomerMeterDto[]>('customers.search', { searchText: '', activeOnly: true }).catch(() => []),
+        ]);
         setUsers(list);
+        setActiveCustomers(custs);
         const target = keepId !== undefined ? keepId : selectedUserId;
         const found = (target ? list.find((u) => u.id === target) : null) ?? list[0] ?? null;
         if (found) {
@@ -151,6 +172,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
         fullName,
         role,
         password: password || null,
+        customerId: role === 'Customer' ? customerId : null,
       });
       onToast({
         kind: 'success',
@@ -196,16 +218,37 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
     }
   };
 
+  const handleDeleteUser = async () => {
+    if (!editingId || savingUser) return;
+    setSavingUser(true);
+    try {
+      await invoke('users.delete', { userId: editingId });
+      setConfirmDeleteUserOpen(false);
+      onToast({
+        kind: 'success',
+        message: `Đã xóa tài khoản '${username}'.`,
+      });
+      await loadUsers(null);
+    } catch (err) {
+      onToast({
+        kind: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
   return (
     <div className="h-full flex flex-col gap-3.5 animate-fade-in">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[17px] font-semibold tracking-tight text-[var(--text-primary)]">
-            06. Quản trị tài khoản &amp; Nhật ký thao tác
+            07. Quản trị tài khoản &amp; Nhật ký thao tác
           </h1>
           <p className="text-[12px] text-[var(--text-muted)]">
-            Quản lý tài khoản theo 4 vai trò nghiệp vụ và theo dõi lịch sử thay đổi dữ liệu trên hệ thống.
+            Phân quyền 6 vai trò (mỗi tài khoản Khách hàng gắn 1-1 với khách hàng đang mua điện) và theo dõi Audit Log.
           </p>
         </div>
 
@@ -243,7 +286,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
           <div className="cosmic-panel lg:col-span-7 flex flex-col min-h-0 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden">
             <div className="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--bg-elevated)] flex items-center justify-between">
               <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                Danh sách nhân viên ({users.length})
+                Danh sách tài khoản ({users.length})
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -301,6 +344,19 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
                           <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] border border-[var(--border)] text-[var(--text-secondary)]">
                             {formatRoleName(u.role)}
                           </span>
+                          {u.role === 'Customer' && (
+                            <div className="mt-1 text-[10.5px] font-mono">
+                              {u.customerId ? (
+                                <span className="text-[var(--accent-text)]">
+                                  Hộ {u.customerCode} – {u.customerName}
+                                </span>
+                              ) : (
+                                <span className="text-[var(--warning-text)]">
+                                  Chưa gắn hộ mua điện
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           <span
@@ -325,28 +381,40 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
           <div className="cosmic-panel lg:col-span-5 flex flex-col min-h-0 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden">
             <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-elevated)] flex items-center justify-between">
               <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                {editingId ? `Sửa tài khoản: ${username}` : 'Tạo tài khoản nhân viên mới'}
+                {editingId ? `Sửa tài khoản: ${username}` : 'Tạo tài khoản mới'}
               </h2>
               {editingId && selectedUserId && (
-                <button
-                  type="button"
-                  disabled={savingUser}
-                  onClick={() => {
-                    const target = users.find((x) => x.id === selectedUserId);
-                    if (target) void handleToggleUserActive(target);
-                  }}
-                  className="h-7 px-2.5 rounded-md text-[11.5px] font-medium bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)] flex items-center gap-1 cursor-pointer"
-                >
-                  {users.find((x) => x.id === selectedUserId)?.isActive ? (
-                    <>
-                      <Lock className="w-3 h-3" /> Khóa
-                    </>
-                  ) : (
-                    <>
-                      <Unlock className="w-3 h-3" /> Mở khóa
-                    </>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={savingUser}
+                    onClick={() => {
+                      const target = users.find((x) => x.id === selectedUserId);
+                      if (target) void handleToggleUserActive(target);
+                    }}
+                    className="h-7 px-2.5 rounded-md text-[11.5px] font-medium bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)] flex items-center gap-1 cursor-pointer"
+                  >
+                    {users.find((x) => x.id === selectedUserId)?.isActive ? (
+                      <>
+                        <Lock className="w-3 h-3" /> Khóa
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="w-3 h-3" /> Mở khóa
+                      </>
+                    )}
+                  </button>
+                  {selectedUserId !== currentUser.id && (
+                    <button
+                      type="button"
+                      disabled={savingUser}
+                      onClick={() => setConfirmDeleteUserOpen(true)}
+                      className="h-7 px-2.5 rounded-md text-[11.5px] font-medium bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger)]/30 hover:opacity-85 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" /> Xóa
+                    </button>
                   )}
-                </button>
+                </div>
               )}
             </div>
 
@@ -389,7 +457,13 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
                 </label>
                 <select
                   value={role}
-                  onChange={(e) => setRole(e.target.value as UserRole)}
+                  onChange={(e) => {
+                    const nextRole = e.target.value as UserRole;
+                    setRole(nextRole);
+                    if (nextRole !== 'Customer') {
+                      setCustomerId(null);
+                    }
+                  }}
                   className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] text-[12.5px] text-[var(--text-primary)] outline-none"
                 >
                   {ROLE_OPTIONS.map((opt) => (
@@ -399,6 +473,42 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
                   ))}
                 </select>
               </div>
+
+              {role === 'Customer' && (
+                <div>
+                  <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                    Khách hàng đang mua điện tại chi nhánh (Gắn 1-1) *
+                  </label>
+                  <select
+                    value={customerId ?? ''}
+                    onChange={(e) => {
+                      const nextCid = e.target.value ? Number(e.target.value) : null;
+                      setCustomerId(nextCid);
+                      if (nextCid) {
+                        const found = uniqueActiveCustomers.find((c) => c.customerId === nextCid);
+                        if (found) setFullName(found.fullName);
+                      }
+                    }}
+                    className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] text-[12.5px] text-[var(--text-primary)] outline-none"
+                  >
+                    <option value="">-- Chọn khách hàng đang mua điện --</option>
+                    {uniqueActiveCustomers.map((c) => {
+                      const owner = users.find(
+                        (u) => u.role === 'Customer' && u.customerId === c.customerId && u.id !== editingId,
+                      );
+                      return (
+                        <option key={c.customerId} value={c.customerId} disabled={Boolean(owner)}>
+                          {c.customerCode} – {c.fullName} ({c.address})
+                          {owner ? ` [Đã có TK: @${owner.username}]` : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                    Mỗi khách hàng đang hoạt động chỉ gắn tối đa 1 tài khoản đăng nhập và chỉ xem được hóa đơn của hộ mình.
+                  </p>
+                </div>
+              )}
 
               <div>
                 <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
@@ -518,6 +628,16 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
           </div>
         </div>
       )}
+      <ConfirmModal
+        open={confirmDeleteUserOpen}
+        title="Xóa tài khoản"
+        message={`Bạn có chắc muốn xóa vĩnh viễn tài khoản '${username}'?`}
+        confirmLabel="Xóa tài khoản"
+        variant="danger"
+        busy={savingUser}
+        onConfirm={() => void handleDeleteUser()}
+        onCancel={() => setConfirmDeleteUserOpen(false)}
+      />
     </div>
   );
 };

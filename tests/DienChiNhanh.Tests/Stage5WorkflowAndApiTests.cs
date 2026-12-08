@@ -443,6 +443,60 @@ public sealed class Stage5WorkflowAndApiTests
         Assert.Equal(HttpStatusCode.OK, reqRes.StatusCode);
     }
 
+    [Fact]
+    public async Task AuthService_CustomerRole_EnforcesOneToOneActiveCustomerAndDataIsolation()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        var authService = new DienChiNhanh.Data.Services.AuthService(scope.ContextFactory);
+        var customerService = new DienChiNhanh.Data.Services.CustomerMeterService(scope.ContextFactory);
+        var readingService = new DienChiNhanh.Data.Services.ReadingService(scope.ContextFactory);
+        var invoiceService = new DienChiNhanh.Data.Services.InvoiceService(scope.ContextFactory);
+
+        var pe1289 = Assert.Single(await customerService.SearchAsync("PE01001289"));
+        var pe1290 = Assert.Single(await customerService.SearchAsync("PE01001290"));
+
+        // 1. Tạo tài khoản Khách hàng không gắn CustomerId -> bị chặn
+        await Assert.ThrowsAsync<DienChiNhanh.Core.Billing.DomainValidationException>(() =>
+            authService.SaveUserAsync(new SaveUserRequest(null, "kh_empty", "Chưa gắn hộ", UserRole.Customer, "123456", CustomerId: null)));
+
+        // 2. Tạo tài khoản Khách hàng thứ 2 cho hộ đã có tài khoản ('khachhang' đã gắn PE01001289) -> bị chặn 1-1
+        await Assert.ThrowsAsync<DienChiNhanh.Core.Billing.DomainValidationException>(() =>
+            authService.SaveUserAsync(new SaveUserRequest(null, "kh_dup", "Trùng hộ", UserRole.Customer, "123456", CustomerId: pe1289.CustomerId)));
+
+        // 3. Tạo tài khoản Khách hàng gắn 1-1 cho hộ PE01001290 -> thành công
+        var kh2User = await authService.SaveUserAsync(new SaveUserRequest(
+            null, "kh_1290", "Phạm Thu Hà", UserRole.Customer, "123456", CustomerId: pe1290.CustomerId));
+        Assert.Equal(pe1290.CustomerId, kh2User.CustomerId);
+        Assert.Equal("PE01001290", kh2User.CustomerCode);
+
+        // Phát sinh hóa đơn cho cả 2 hộ PE01001289 & PE01001290 trong kỳ 11/2026
+        var r1 = await readingService.SaveDraftReadingAsync(pe1289.MeterId, 2026, 11, pe1289.InitialIndex + 100);
+        var inv1 = await invoiceService.IssueAsync(r1.Id);
+        var r2 = await readingService.SaveDraftReadingAsync(pe1290.MeterId, 2026, 11, pe1290.InitialIndex + 120);
+        var inv2 = await invoiceService.IssueAsync(r2.Id);
+
+        await using var factory = CreateApiFactory(scope);
+        using var khClient = factory.CreateClient();
+        var khLogin = await LoginAsync(khClient, "kh_1290", "123456");
+        khClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", khLogin.Token);
+
+        // Khách hàng chỉ thấy duy nhất hóa đơn của hộ PE01001290
+        var list = await khClient.GetFromJsonAsync<List<InvoiceListItemDto>>("/api/invoices?year=2026&month=11", JsonOptions);
+        var onlyItem = Assert.Single(list!);
+        Assert.Equal("PE01001290", onlyItem.CustomerCode);
+
+        // Truy cập chi tiết hóa đơn hộ khác (inv1 của PE01001289) -> bị chặn 400
+        Assert.Equal(HttpStatusCode.BadRequest, (await khClient.GetAsync($"/api/invoices/{inv1.InvoiceId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await khClient.GetAsync($"/api/invoices/{inv2.InvoiceId}")).StatusCode);
+
+        // Admin có thể xóa tài khoản kh_1290 qua API
+        using var adminClient = factory.CreateClient();
+        var adminLogin = await LoginAsync(adminClient, "admin", "admin123");
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminLogin.Token);
+        var delUserRes = await adminClient.DeleteAsync($"/api/users/{kh2User.Id}");
+        Assert.Equal(HttpStatusCode.OK, delUserRes.StatusCode);
+    }
+
     private static WebApplicationFactory<Program> CreateApiFactory(SqlServerTestScope scope)
     {
         var dynamicFactory = (DynamicAppDbContextFactory)scope.ContextFactory;

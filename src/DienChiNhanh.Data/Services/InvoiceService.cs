@@ -19,6 +19,7 @@ public sealed class InvoiceService
 
     public async Task<InvoicePreviewDto> PreviewByReadingAsync(
         int readingId,
+        int? onlyCustomerId = null,
         CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
@@ -32,6 +33,11 @@ public sealed class InvoiceService
             .Include(r => r.BillingPeriod)
             .FirstOrDefaultAsync(r => r.Id == readingId, cancellationToken)
             ?? throw new DomainValidationException("Không tìm thấy bản ghi chỉ số để xem trước hóa đơn.");
+
+        if (onlyCustomerId.HasValue && reading.Meter.CustomerId != onlyCustomerId.Value)
+        {
+            throw new DomainValidationException("Bạn chỉ có quyền xem hóa đơn thuộc hộ khách hàng của mình.", "CustomerId");
+        }
 
         if (reading.ApprovalStatus == ReadingApprovalStatus.AnomalyWarning)
         {
@@ -266,6 +272,7 @@ public sealed class InvoiceService
         int month,
         string? searchText = null,
         InvoiceListFilter filter = InvoiceListFilter.All,
+        int? onlyCustomerId = null,
         CancellationToken cancellationToken = default)
     {
         PeriodHelper.ValidatePeriod(year, month);
@@ -280,13 +287,20 @@ public sealed class InvoiceService
             return Array.Empty<InvoiceListItemDto>();
         }
 
-        var readings = await db.MeterReadings
+        var readingsQuery = db.MeterReadings
             .AsNoTracking()
             .Include(r => r.Meter)
                 .ThenInclude(m => m.Customer)
             .Include(r => r.Invoice)
                 .ThenInclude(i => i!.Payment)
-            .Where(r => r.BillingPeriodId == period.Id)
+            .Where(r => r.BillingPeriodId == period.Id);
+
+        if (onlyCustomerId.HasValue)
+        {
+            readingsQuery = readingsQuery.Where(r => r.Meter.CustomerId == onlyCustomerId.Value);
+        }
+
+        var readings = await readingsQuery
             .OrderBy(r => r.Meter.Customer.Code)
             .ToListAsync(cancellationToken);
 
@@ -353,17 +367,29 @@ public sealed class InvoiceService
 
     public async Task<InvoiceDetailDto?> GetDetailAsync(
         int invoiceId,
+        int? onlyCustomerId = null,
         CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
 
         var invoice = await db.Invoices
             .AsNoTracking()
+            .Include(i => i.Meter)
             .Include(i => i.Lines.OrderBy(l => l.TierOrder))
             .Include(i => i.Payment)
             .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
 
-        return invoice is null ? null : MapDetail(invoice, invoice.Payment);
+        if (invoice is null)
+        {
+            return null;
+        }
+
+        if (onlyCustomerId.HasValue && invoice.Meter.CustomerId != onlyCustomerId.Value)
+        {
+            throw new DomainValidationException("Bạn chỉ có quyền xem hóa đơn thuộc hộ khách hàng của mình.", "CustomerId");
+        }
+
+        return MapDetail(invoice, invoice.Payment);
     }
 
     private static async Task<TariffVersion> FindApplicableTariffAsync(

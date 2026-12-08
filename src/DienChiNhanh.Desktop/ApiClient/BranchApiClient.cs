@@ -145,6 +145,9 @@ public sealed class BranchApiClient : IDisposable, IAsyncDisposable
     public Task SetUserActiveAsync(int userId, bool isActive) =>
         SendJsonAsync<JsonElement>(HttpMethod.Patch, $"/api/users/{userId}/active", new { isActive });
 
+    public Task DeleteUserAsync(int userId) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Delete, $"/api/users/{userId}");
+
     public Task<List<AuditLogDto>> GetAuditLogsAsync(string? searchText, string? action, int limit) =>
         SendJsonAsync<List<AuditLogDto>>(
             HttpMethod.Get,
