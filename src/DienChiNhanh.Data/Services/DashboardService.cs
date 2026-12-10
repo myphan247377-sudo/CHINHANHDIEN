@@ -79,7 +79,10 @@ public sealed class DashboardService
             .AsNoTracking()
             .Include(i => i.Payment)
             .Where(i => i.PeriodYear * 100 + i.PeriodMonth >= minKey &&
-                        i.PeriodYear * 100 + i.PeriodMonth <= maxKey)
+                        i.PeriodYear * 100 + i.PeriodMonth <= maxKey &&
+                        i.InvoiceStatus != InvoiceStatus.Draft &&
+                        i.InvoiceStatus != InvoiceStatus.PendingTaxCode &&
+                        i.InvoiceStatus != InvoiceStatus.Adjusted)
             .ToListAsync(cancellationToken);
 
         var groupedByPeriod = trendInvoices
@@ -116,11 +119,12 @@ public sealed class DashboardService
 
         // Thống kê kỳ hiện tại
         var recordedReadingCount = currentReadings.Count;
-        var draftReadingCount = currentReadings.Count(r => r.Status == ReadingStatus.Draft && r.Invoice is null);
-        var currentInvoices = currentReadings
-            .Where(r => r.Invoice is not null)
-            .Select(r => r.Invoice!)
-            .ToList();
+        var draftReadingCount = currentReadings.Count(r =>
+            r.Status == ReadingStatus.Draft &&
+            (r.Invoice is null || r.Invoice.InvoiceStatus == InvoiceStatus.Draft));
+        var currentInvoices = groupedByPeriod.TryGetValue((year, month), out var currentPeriodInvoices)
+            ? currentPeriodInvoices
+            : [];
 
         var issuedInvoiceCount = currentInvoices.Count;
         var paidInvoiceCount = currentInvoices.Count(i => i.Payment is not null);
@@ -212,7 +216,9 @@ public sealed class DashboardService
                 CustomerName: r.Invoice?.CustomerNameSnapshot ?? r.Meter.Customer.FullName,
                 ConsumptionKwh: r.ConsumptionKwh,
                 TotalVnd: r.Invoice?.TotalVnd,
-                IsIssued: r.Invoice is not null,
+                IsIssued: r.Invoice is not null &&
+                          r.Invoice.InvoiceStatus != InvoiceStatus.Draft &&
+                          r.Invoice.InvoiceStatus != InvoiceStatus.PendingTaxCode,
                 IsPaid: r.Invoice?.Payment is not null))
             .ToList();
 

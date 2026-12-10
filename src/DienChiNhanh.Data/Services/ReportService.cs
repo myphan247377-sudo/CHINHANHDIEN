@@ -1,4 +1,5 @@
 using DienChiNhanh.Core.Billing;
+using DienChiNhanh.Core.Entities;
 using DienChiNhanh.Data.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -28,7 +29,11 @@ public sealed class ReportService
         var invoices = await db.Invoices
             .AsNoTracking()
             .Include(i => i.Payment)
-            .Where(i => i.PeriodYear == year && i.PeriodMonth == month)
+            .Where(i => i.PeriodYear == year &&
+                        i.PeriodMonth == month &&
+                        i.InvoiceStatus != InvoiceStatus.Draft &&
+                        i.InvoiceStatus != InvoiceStatus.PendingTaxCode &&
+                        i.InvoiceStatus != InvoiceStatus.Adjusted)
             .OrderBy(i => i.InvoiceNumber)
             .ToListAsync(cancellationToken);
 

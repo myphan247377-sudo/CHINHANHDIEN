@@ -89,69 +89,83 @@ public sealed class TariffService
         const string concurrencyMessage =
             "Biểu giá điện vừa được người khác cập nhật hoặc đã khóa. Vui lòng tải lại trang biểu giá.";
 
-        TariffVersion entity;
-        if (request.Id.HasValue)
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        try
         {
-            var isUsed = await db.Invoices.AnyAsync(i => i.TariffVersionId == request.Id.Value, cancellationToken);
-            if (isUsed)
+            TariffVersion entity;
+            if (request.Id.HasValue)
             {
-                throw new DomainValidationException(
-                    "Phiên bản biểu giá này đã được dùng phát hành hóa đơn nên đã khóa sửa. Vui lòng tạo phiên bản mới cho kỳ sau.",
-                    "Tariff");
+                var isUsed = await db.Invoices.AnyAsync(i => i.TariffVersionId == request.Id.Value, cancellationToken);
+                if (isUsed)
+                {
+                    throw new DomainValidationException(
+                        "Phiên bản biểu giá này đã được dùng phát hành hóa đơn nên đã khóa sửa. Vui lòng tạo phiên bản mới cho kỳ sau.",
+                        "Tariff");
+                }
+
+                entity = await db.TariffVersions
+                    .Include(v => v.Tiers)
+                    .FirstOrDefaultAsync(v => v.Id == request.Id.Value, cancellationToken)
+                    ?? throw new DomainValidationException("Không tìm thấy phiên bản biểu giá cần sửa.");
+
+                RowVersionHelper.ApplyExpectedRowVersion(
+                    db,
+                    entity,
+                    entity.RowVersion,
+                    request.RowVersion,
+                    concurrencyMessage);
+
+                entity.CustomerType = request.CustomerType;
+                entity.EffectiveFrom = request.EffectiveFrom;
+                entity.SourceLabel = sourceLabel;
+                entity.VatBasisPoints = request.VatBasisPoints;
+                db.Entry(entity).Property(x => x.SourceLabel).IsModified = true;
+
+                // Chỉ thay thế các bậc thuộc nhóm mục tiêu, giữ nguyên các nhóm Stage 5 khác (SX, KD_LUUTRU, HCSN...)
+                var tiersToReplace = entity.Tiers
+                    .Where(t => t.TariffGroupId is null || t.TariffGroupId == defaultGroupId)
+                    .ToList();
+                db.TariffTiers.RemoveRange(tiersToReplace);
+                await db.SaveChangesAsync(cancellationToken);
+
+                var replacementTiers = BuildTierEntities(entity.Id, defaultGroupId, orderedTiers);
+                db.TariffTiers.AddRange(replacementTiers);
+            }
+            else
+            {
+                entity = new TariffVersion
+                {
+                    CustomerType = request.CustomerType,
+                    DecisionNumber = sourceLabel.Length <= 40 ? sourceLabel : sourceLabel[..40],
+                    EffectiveFrom = request.EffectiveFrom,
+                    SourceLabel = sourceLabel,
+                    VatBasisPoints = request.VatBasisPoints,
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow,
+                    Tiers = BuildTierEntities(0, defaultGroupId, orderedTiers)
+                };
+
+                db.TariffVersions.Add(entity);
             }
 
-            entity = await db.TariffVersions
-                .Include(v => v.Tiers)
-                .FirstOrDefaultAsync(v => v.Id == request.Id.Value, cancellationToken)
-                ?? throw new DomainValidationException("Không tìm thấy phiên bản biểu giá cần sửa.");
+            await RowVersionHelper.SaveChangesWithConcurrencyAsync(db, concurrencyMessage, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
 
-            RowVersionHelper.ApplyExpectedRowVersion(
-                db,
-                entity,
-                entity.RowVersion,
-                request.RowVersion,
-                concurrencyMessage);
-
-            entity.CustomerType = request.CustomerType;
-            entity.EffectiveFrom = request.EffectiveFrom;
-            entity.SourceLabel = sourceLabel;
-            entity.VatBasisPoints = request.VatBasisPoints;
-            db.Entry(entity).Property(x => x.SourceLabel).IsModified = true;
-
-            db.TariffTiers.RemoveRange(entity.Tiers);
-            await db.SaveChangesAsync(cancellationToken);
-
-            entity.Tiers = BuildTierEntities(entity.Id, defaultGroupId, orderedTiers);
-            db.TariffTiers.AddRange(entity.Tiers);
+            return new TariffVersionDto(
+                Id: entity.Id,
+                EffectiveFrom: entity.EffectiveFrom,
+                SourceLabel: entity.SourceLabel,
+                VatBasisPoints: entity.VatBasisPoints,
+                IsLocked: false,
+                Tiers: orderedTiers,
+                CustomerType: entity.CustomerType,
+                RowVersion: RowVersionHelper.Encode(entity.RowVersion));
         }
-        else
+        catch
         {
-            entity = new TariffVersion
-            {
-                CustomerType = request.CustomerType,
-                DecisionNumber = sourceLabel.Length <= 40 ? sourceLabel : sourceLabel[..40],
-                EffectiveFrom = request.EffectiveFrom,
-                SourceLabel = sourceLabel,
-                VatBasisPoints = request.VatBasisPoints,
-                IsActive = true,
-                CreatedAt = DateTime.UtcNow,
-                Tiers = BuildTierEntities(0, defaultGroupId, orderedTiers)
-            };
-
-            db.TariffVersions.Add(entity);
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
         }
-
-        await RowVersionHelper.SaveChangesWithConcurrencyAsync(db, concurrencyMessage, cancellationToken);
-
-        return new TariffVersionDto(
-            Id: entity.Id,
-            EffectiveFrom: entity.EffectiveFrom,
-            SourceLabel: entity.SourceLabel,
-            VatBasisPoints: entity.VatBasisPoints,
-            IsLocked: false,
-            Tiers: orderedTiers,
-            CustomerType: entity.CustomerType,
-            RowVersion: RowVersionHelper.Encode(entity.RowVersion));
     }
 
     private static List<TariffTierSpec> SelectDisplayTiers(TariffVersion v)

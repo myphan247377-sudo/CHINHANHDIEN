@@ -187,7 +187,7 @@ export const App: React.FC = () => {
     };
   }, [pushToast]);
 
-  // Global keyboard shortcuts (Ctrl+K, Ctrl+0..6)
+  // Global keyboard shortcuts (Ctrl+K, Ctrl+0..8)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {

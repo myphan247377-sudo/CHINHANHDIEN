@@ -97,6 +97,8 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("DirectorOrAdmin", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.BranchDirector)));
     options.AddPolicy("BusinessOrDirector", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.BillingClerk), nameof(UserRole.BranchDirector)));
     options.AddPolicy("MeterOrBusiness", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.MeterReader), nameof(UserRole.BillingClerk)));
+    options.AddPolicy("TariffManage", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.BillingClerk), nameof(UserRole.BranchDirector)));
+    options.AddPolicy("CashierOrBilling", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.Cashier), nameof(UserRole.BillingClerk)));
     options.AddPolicy("ReportAccess", policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.BillingClerk), nameof(UserRole.Cashier), nameof(UserRole.BranchDirector)));
     options.AddPolicy("InternalStaff", policy => policy.RequireRole(
         nameof(UserRole.Admin),
@@ -187,7 +189,7 @@ api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFacto
     return Results.Ok(new
     {
         ok = true,
-        version = "5.0.3",
+        version = "5.0.4",
         server = settings.Server,
         database = settings.Database,
         dbConnected,
@@ -447,7 +449,7 @@ api.MapGet("/dashboard", [Authorize] (int year, int month, DashboardService dash
 api.MapGet("/customers", [Authorize] (string? searchText, bool? activeOnly, CustomerMeterService customerService) =>
     customerService.SearchAsync(searchText, activeOnly ?? false));
 
-api.MapPost("/customers", [Authorize(Policy = "MeterOps")] async (
+api.MapPost("/customers", [Authorize(Policy = "MeterOrBusiness")] async (
     SaveCustomerMeterRequest req,
     HttpContext ctx,
     CustomerMeterService customerService,
@@ -457,13 +459,16 @@ api.MapPost("/customers", [Authorize(Policy = "MeterOps")] async (
     var actor = JwtTokenService.ExtractActor(ctx.User);
     var saved = await customerService.SaveAsync(req);
     var typeText = saved.CustomerType == CustomerType.Business ? "Kinh doanh" : "Sinh hoạt";
-    var summary = $"{(req.CustomerId.HasValue ? "Cập nhật" : "Tạo mới")} hộ {saved.CustomerCode} ({saved.FullName}, {typeText}) – Công tơ {saved.MeterSerialNumber}.";
+    var accountSuffix = !string.IsNullOrWhiteSpace(req.AccountUsername) && !string.IsNullOrWhiteSpace(saved.LinkedUsername)
+        ? $" – Tài khoản KH: {saved.LinkedUsername}"
+        : string.Empty;
+    var summary = $"{(req.CustomerId.HasValue ? "Cập nhật" : "Tạo mới")} hộ {saved.CustomerCode} ({saved.FullName}, {typeText}) – Công tơ {saved.MeterSerialNumber}{accountSuffix}.";
     await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Customer.Save", "Customer", saved.CustomerCode, summary);
     await notifier.NotifyChangedAsync("customers", summary, actor.Username);
     return Results.Ok(saved);
 });
 
-api.MapPatch("/meters/{meterId:int}/active", [Authorize(Policy = "MeterOps")] async (
+api.MapPatch("/meters/{meterId:int}/active", [Authorize(Policy = "MeterOrBusiness")] async (
     int meterId,
     SetActiveApiRequest req,
     HttpContext ctx,
@@ -479,7 +484,7 @@ api.MapPatch("/meters/{meterId:int}/active", [Authorize(Policy = "MeterOps")] as
     return Results.Ok(new { ok = true });
 });
 
-api.MapDelete("/meters/{meterId:int}", [Authorize(Policy = "MeterOps")] async (
+api.MapDelete("/meters/{meterId:int}", [Authorize(Policy = "MeterOrBusiness")] async (
     int meterId,
     bool? force,
     HttpContext ctx,
@@ -494,7 +499,7 @@ api.MapDelete("/meters/{meterId:int}", [Authorize(Policy = "MeterOps")] async (
     return Results.Ok(deleted);
 });
 
-api.MapPost("/meters/replace", [Authorize(Policy = "MeterOps")] async (
+api.MapPost("/meters/replace", [Authorize(Policy = "MeterOrBusiness")] async (
     ReplaceMeterRequest req,
     HttpContext ctx,
     CustomerMeterService customerService,
@@ -564,7 +569,7 @@ api.MapPost("/readings/import", [Authorize(Policy = "MeterOps")] async (
 api.MapGet("/tariffs", [Authorize] (TariffService tariffService) =>
     tariffService.GetAllAsync());
 
-api.MapPost("/tariffs", [Authorize(Policy = "BillingOps")] async (
+api.MapPost("/tariffs", [Authorize(Policy = "TariffManage")] async (
     SaveTariffApiRequest req,
     HttpContext ctx,
     TariffService tariffService,
@@ -805,8 +810,12 @@ v1.MapPost("/customers", [Authorize(Policy = "BusinessOrDirector")] async (
 {
     var actor = JwtTokenService.ExtractActor(ctx.User);
     var saved = await customerService.SaveAsync(req);
-    var summary = $"{(req.CustomerId.HasValue ? "Cập nhật" : "Tạo mới")} hộ {saved.CustomerCode} ({saved.FullName}) – Công tơ {saved.MeterSerialNumber}.";
-    await auditService.LogWithDiffAsync(actor.Username, actor.FullName, actor.RoleLabel, "Customer.Save", "Customer", saved.CustomerCode, summary, JsonSerializer.Serialize(req), JsonSerializer.Serialize(saved));
+    var accountSuffix = !string.IsNullOrWhiteSpace(req.AccountUsername) && !string.IsNullOrWhiteSpace(saved.LinkedUsername)
+        ? $" – Tài khoản KH: {saved.LinkedUsername}"
+        : string.Empty;
+    var summary = $"{(req.CustomerId.HasValue ? "Cập nhật" : "Tạo mới")} hộ {saved.CustomerCode} ({saved.FullName}) – Công tơ {saved.MeterSerialNumber}{accountSuffix}.";
+    var safeReq = req with { AccountPassword = string.IsNullOrEmpty(req.AccountPassword) ? null : "***" };
+    await auditService.LogWithDiffAsync(actor.Username, actor.FullName, actor.RoleLabel, "Customer.Save", "Customer", saved.CustomerCode, summary, JsonSerializer.Serialize(safeReq), JsonSerializer.Serialize(saved));
     await notifier.NotifyChangedAsync("customers", summary, actor.Username);
     return Results.Ok(saved);
 });
@@ -966,7 +975,7 @@ v1.MapPost("/readings/{id:int}/approve", [Authorize(Policy = "BusinessOrDirector
 v1.MapGet("/tariffs/versions", [Authorize] (TariffService tariffService) =>
     tariffService.GetAllAsync());
 
-v1.MapPost("/tariffs/versions", [Authorize(Policy = "DirectorOrAdmin")] async (
+v1.MapPost("/tariffs/versions", [Authorize(Policy = "TariffManage")] async (
     SaveTariffApiRequest req,
     HttpContext ctx,
     TariffService tariffService,
@@ -1132,7 +1141,7 @@ v1.MapGet("/cutoffs", [Authorize(Policy = "InternalStaff")] (
     DebtCutoffService debtCutoffService) =>
     debtCutoffService.GetCutoffOrdersAsync(status));
 
-v1.MapPost("/cutoffs/scan-overdue", [Authorize(Policy = "CashierOps")] async (
+v1.MapPost("/cutoffs/scan-overdue", [Authorize(Policy = "CashierOrBilling")] async (
     HttpContext ctx,
     DebtCutoffService debtCutoffService,
     AuditService auditService,

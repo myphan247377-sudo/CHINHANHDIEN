@@ -36,7 +36,7 @@ const REPORT_FILTERS: { key: PeriodReportFilter; label: string }[] = [
 
 export const ReportsView: React.FC<ReportsViewProps> = ({ onToast }) => {
   const [year, setYear] = useState(2026);
-  const [month, setMonth] = useState(1);
+  const [month, setMonth] = useState(11);
   const [filter, setFilter] = useState<PeriodReportFilter>('All');
   const [report, setReport] = useState<PeriodReportDto | null>(null);
   const [vatAging, setVatAging] = useState<VatAndDebtAgingReportDto | null>(null);
@@ -121,7 +121,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onToast }) => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[17px] font-semibold tracking-tight text-[var(--text-primary)]">
-            5. Báo cáo đối chiếu theo kỳ
+            6. Báo cáo đối chiếu theo kỳ
           </h1>
           <p className="text-[12px] text-[var(--text-muted)]">
             Tổng hợp sản lượng kWh, doanh thu phải thu, đã thu và dư nợ thực tế từ hóa đơn đã phát hành.

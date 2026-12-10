@@ -1,5 +1,6 @@
 using DienChiNhanh.Core.Billing;
 using DienChiNhanh.Core.Entities;
+using DienChiNhanh.Core.Security;
 using DienChiNhanh.Data.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -50,6 +51,19 @@ public sealed class CustomerMeterService
             .ThenBy(m => m.SerialNumber)
             .ToListAsync(cancellationToken);
 
+        var customerIds = meters.Select(m => m.CustomerId).Distinct().ToList();
+        var linkedUsers = customerIds.Count == 0
+            ? new Dictionary<int, string>()
+            : (await db.AppUsers
+                .AsNoTracking()
+                .Where(u => u.Role == UserRole.Customer &&
+                            u.CustomerId.HasValue &&
+                            customerIds.Contains(u.CustomerId.Value))
+                .Select(u => new { CustomerId = u.CustomerId!.Value, u.Username })
+                .ToListAsync(cancellationToken))
+                .GroupBy(u => u.CustomerId)
+                .ToDictionary(g => g.Key, g => g.First().Username);
+
         return meters.Select(m => new CustomerMeterDto(
             CustomerId: m.CustomerId,
             CustomerCode: m.Customer.Code,
@@ -64,7 +78,8 @@ public sealed class CustomerMeterService
             MeterIsActive: m.IsActive,
             HasReadingHistory: m.Readings.Count > 0,
             CustomerType: m.Customer.CustomerType,
-            CustomerRowVersion: RowVersionHelper.Encode(m.Customer.RowVersion)))
+            CustomerRowVersion: RowVersionHelper.Encode(m.Customer.RowVersion),
+            LinkedUsername: linkedUsers.TryGetValue(m.CustomerId, out var linkedUsername) ? linkedUsername : null))
             .ToList();
     }
 
@@ -104,7 +119,50 @@ public sealed class CustomerMeterService
             throw new DomainValidationException("Chỉ số ban đầu không được âm.", "InitialIndex");
         }
 
+        var isCreatingCustomer = !(request.CustomerId.HasValue && request.MeterId.HasValue);
+        var accountUsername = (request.AccountUsername ?? string.Empty).Trim().ToLowerInvariant();
+        var accountPassword = request.AccountPassword ?? string.Empty;
+        var hasAccountInput = !string.IsNullOrWhiteSpace(accountUsername) || !string.IsNullOrWhiteSpace(accountPassword);
+        var shouldCreateAccount = (isCreatingCustomer && request.RequireCustomerAccount) || hasAccountInput;
+
+        if (shouldCreateAccount)
+        {
+            if (accountUsername.Length < 3)
+            {
+                throw new DomainValidationException(
+                    "Tên đăng nhập khách hàng phải có ít nhất 3 ký tự.",
+                    "AccountUsername");
+            }
+
+            if (accountUsername.Any(char.IsWhiteSpace))
+            {
+                throw new DomainValidationException(
+                    "Tên đăng nhập khách hàng không được chứa khoảng trắng.",
+                    "AccountUsername");
+            }
+
+            if (accountPassword.Length < 6)
+            {
+                throw new DomainValidationException(
+                    "Mật khẩu tài khoản khách hàng phải có ít nhất 6 ký tự.",
+                    "AccountPassword");
+            }
+        }
+
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        if (shouldCreateAccount)
+        {
+            var duplicateUsername = await db.AppUsers.AnyAsync(
+                u => u.Username.ToLower() == accountUsername,
+                cancellationToken);
+            if (duplicateUsername)
+            {
+                throw new DomainValidationException(
+                    $"Tên đăng nhập '{accountUsername}' đã tồn tại.",
+                    "AccountUsername");
+            }
+        }
 
         var duplicateCode = await db.Customers.AnyAsync(
             c => c.Code.ToLower() == code.ToLower() && (!request.CustomerId.HasValue || c.Id != request.CustomerId.Value),
@@ -125,77 +183,148 @@ public sealed class CustomerMeterService
         Customer customer;
         Meter meter;
         var hasHistory = false;
+        string? savedLinkedUsername = null;
 
         const string concurrencyMessage =
             "Thông tin khách hàng vừa được người khác cập nhật. Vui lòng tải lại danh sách trước khi lưu.";
 
-        if (request.CustomerId.HasValue && request.MeterId.HasValue)
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        try
         {
-            customer = await db.Customers.FirstOrDefaultAsync(c => c.Id == request.CustomerId.Value, cancellationToken)
-                ?? throw new DomainValidationException("Không tìm thấy khách hàng cần cập nhật.");
-
-            RowVersionHelper.ApplyExpectedRowVersion(
-                db,
-                customer,
-                customer.RowVersion,
-                request.CustomerRowVersion,
-                concurrencyMessage,
-                "CustomerRowVersion");
-
-            meter = await db.Meters
-                .Include(m => m.Readings)
-                .FirstOrDefaultAsync(m => m.Id == request.MeterId.Value && m.CustomerId == customer.Id, cancellationToken)
-                ?? throw new DomainValidationException("Không tìm thấy công tơ cần cập nhật.");
-
-            hasHistory = meter.Readings.Count > 0;
-            if (hasHistory &&
-                (meter.StartYear != request.StartYear ||
-                 meter.StartMonth != request.StartMonth ||
-                 meter.InitialIndex != request.InitialIndex))
+            if (!isCreatingCustomer)
             {
-                throw new DomainValidationException(
-                    "Công tơ đã có lịch sử ghi điện, không được thay đổi tháng bắt đầu hoặc chỉ số ban đầu.",
-                    "InitialIndex");
+                customer = await db.Customers.FirstOrDefaultAsync(c => c.Id == request.CustomerId!.Value, cancellationToken)
+                    ?? throw new DomainValidationException("Không tìm thấy khách hàng cần cập nhật.");
+
+                RowVersionHelper.ApplyExpectedRowVersion(
+                    db,
+                    customer,
+                    customer.RowVersion,
+                    request.CustomerRowVersion,
+                    concurrencyMessage,
+                    "CustomerRowVersion");
+
+                meter = await db.Meters
+                    .Include(m => m.Readings)
+                    .FirstOrDefaultAsync(m => m.Id == request.MeterId!.Value && m.CustomerId == customer.Id, cancellationToken)
+                    ?? throw new DomainValidationException("Không tìm thấy công tơ cần cập nhật.");
+
+                hasHistory = meter.Readings.Count > 0;
+                if (hasHistory &&
+                    (meter.StartYear != request.StartYear ||
+                     meter.StartMonth != request.StartMonth ||
+                     meter.InitialIndex != request.InitialIndex))
+                {
+                    throw new DomainValidationException(
+                        "Công tơ đã có lịch sử ghi điện, không được thay đổi tháng bắt đầu hoặc chỉ số ban đầu.",
+                        "InitialIndex");
+                }
+
+                customer.Code = code;
+                customer.FullName = fullName;
+                customer.Address = address;
+                customer.CustomerType = request.CustomerType;
+                db.Entry(customer).Property(x => x.FullName).IsModified = true;
+
+                meter.SerialNumber = serial;
+                meter.StartYear = request.StartYear;
+                meter.StartMonth = request.StartMonth;
+                meter.InitialIndex = request.InitialIndex;
+
+                var existingCustomerUser = await db.AppUsers
+                    .FirstOrDefaultAsync(u => u.Role == UserRole.Customer && u.CustomerId == customer.Id, cancellationToken);
+
+                if (existingCustomerUser is not null)
+                {
+                    if (shouldCreateAccount)
+                    {
+                        throw new DomainValidationException(
+                            $"Hộ khách hàng '{code}' đã có tài khoản đăng nhập '{existingCustomerUser.Username}'.",
+                            "AccountUsername");
+                    }
+
+                    existingCustomerUser.FullName = fullName;
+                    savedLinkedUsername = existingCustomerUser.Username;
+                }
+                else if (shouldCreateAccount)
+                {
+                    db.AppUsers.Add(new AppUser
+                    {
+                        Username = accountUsername,
+                        FullName = fullName,
+                        PasswordHash = PasswordHasher.HashPassword(accountPassword),
+                        Role = UserRole.Customer,
+                        CustomerId = customer.Id,
+                        IsActive = customer.IsActive,
+                        CreatedAt = DateTime.UtcNow
+                    });
+                    savedLinkedUsername = accountUsername;
+                }
+            }
+            else
+            {
+                customer = new Customer
+                {
+                    Code = code,
+                    FullName = fullName,
+                    Address = address,
+                    CustomerType = request.CustomerType,
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                meter = new Meter
+                {
+                    Customer = customer,
+                    SerialNumber = serial,
+                    StartYear = request.StartYear,
+                    StartMonth = request.StartMonth,
+                    InitialIndex = request.InitialIndex,
+                    IsActive = true
+                };
+
+                db.Customers.Add(customer);
+                db.Meters.Add(meter);
+
+                if (shouldCreateAccount)
+                {
+                    db.AppUsers.Add(new AppUser
+                    {
+                        Username = accountUsername,
+                        FullName = fullName,
+                        PasswordHash = PasswordHasher.HashPassword(accountPassword),
+                        Role = UserRole.Customer,
+                        Customer = customer,
+                        IsActive = true,
+                        CreatedAt = DateTime.UtcNow
+                    });
+                    savedLinkedUsername = accountUsername;
+                }
             }
 
-            customer.Code = code;
-            customer.FullName = fullName;
-            customer.Address = address;
-            customer.CustomerType = request.CustomerType;
-            db.Entry(customer).Property(x => x.FullName).IsModified = true;
-
-            meter.SerialNumber = serial;
-            meter.StartYear = request.StartYear;
-            meter.StartMonth = request.StartMonth;
-            meter.InitialIndex = request.InitialIndex;
+            await RowVersionHelper.SaveChangesWithConcurrencyAsync(db, concurrencyMessage, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
-        else
+        catch (DomainValidationException)
         {
-            customer = new Customer
-            {
-                Code = code,
-                FullName = fullName,
-                Address = address,
-                CustomerType = request.CustomerType,
-                IsActive = true,
-                CreatedAt = DateTime.UtcNow
-            };
-
-            meter = new Meter
-            {
-                Customer = customer,
-                SerialNumber = serial,
-                StartYear = request.StartYear,
-                StartMonth = request.StartMonth,
-                InitialIndex = request.InitialIndex,
-                IsActive = true
-            };
-
-            db.Customers.Add(customer);
-            db.Meters.Add(meter);
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
         }
+        catch (DbUpdateException)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            if (shouldCreateAccount)
+            {
+                throw new DomainValidationException($"Tên đăng nhập '{accountUsername}' đã tồn tại.", "AccountUsername");
+            }
 
-        await RowVersionHelper.SaveChangesWithConcurrencyAsync(db, concurrencyMessage, cancellationToken);
+            throw;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
 
         return new CustomerMeterDto(
             CustomerId: customer.Id,
@@ -211,7 +340,8 @@ public sealed class CustomerMeterService
             MeterIsActive: meter.IsActive,
             HasReadingHistory: hasHistory,
             CustomerType: customer.CustomerType,
-            CustomerRowVersion: RowVersionHelper.Encode(customer.RowVersion));
+            CustomerRowVersion: RowVersionHelper.Encode(customer.RowVersion),
+            LinkedUsername: savedLinkedUsername);
     }
 
     public async Task SetActiveAsync(
@@ -377,7 +507,12 @@ public sealed class CustomerMeterService
                     "OldMeterFinalIndex");
             }
 
-            var oldMeterKwh = request.OldMeterFinalIndex - oldStartIndex;
+            var oldMeterKwh = TariffCalculator.CalculateConsumption(
+                oldStartIndex,
+                request.OldMeterFinalIndex,
+                oldMeter.DialDigits,
+                oldMeter.Multiplier,
+                isRollover: false);
 
             // Cộng dồn cả phần carryover nếu chính công tơ cũ cũng từng nhận đổi trong cùng kỳ
             var existingCarryover = await db.MeterReplacements
@@ -395,10 +530,17 @@ public sealed class CustomerMeterService
             var newMeter = new Meter
             {
                 CustomerId = oldMeter.CustomerId,
+                ContractId = oldMeter.ContractId,
                 SerialNumber = newSerial,
                 StartYear = request.PeriodYear,
                 StartMonth = request.PeriodMonth,
                 InitialIndex = request.NewMeterInitialIndex,
+                Multiplier = oldMeter.Multiplier,
+                DialDigits = oldMeter.DialDigits,
+                IsAmr = oldMeter.IsAmr,
+                CalibrationDueDate = oldMeter.CalibrationDueDate,
+                PhaseType = oldMeter.PhaseType,
+                SealCode = string.Empty,
                 IsActive = true
             };
 
@@ -416,6 +558,8 @@ public sealed class CustomerMeterService
                 OldMeterFinalIndex = request.OldMeterFinalIndex,
                 OldMeterKwh = totalCarryoverKwh,
                 NewMeterInitialIndex = request.NewMeterInitialIndex,
+                OldMeterMultiplier = oldMeter.Multiplier,
+                OldSealCode = oldMeter.SealCode,
                 Reason = reason,
                 ReplacedAt = DateTime.Now
             };

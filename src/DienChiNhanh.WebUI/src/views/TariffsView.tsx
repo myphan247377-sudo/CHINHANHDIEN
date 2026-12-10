@@ -34,7 +34,7 @@ const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const YEARS = [2024, 2025, 2026, 2027, 2028, 2029];
 
 export const TariffsView: React.FC<TariffsViewProps> = ({ userRole, onToast }) => {
-  const canManageTariff = userRole === 'Admin' || userRole === 'BillingClerk';
+  const canManageTariff = userRole === 'Admin' || userRole === 'BillingClerk' || userRole === 'BranchDirector';
 
   const [versions, setVersions] = useState<TariffVersionDto[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -43,10 +43,10 @@ export const TariffsView: React.FC<TariffsViewProps> = ({ userRole, onToast }) =
   const [isLocked, setIsLocked] = useState(false);
 
   const [customerType, setCustomerType] = useState<CustomerType>('Household');
-  const [effectiveMonth, setEffectiveMonth] = useState(2);
+  const [effectiveMonth, setEffectiveMonth] = useState(12);
   const [effectiveYear, setEffectiveYear] = useState(2026);
   const [sourceLabel, setSourceLabel] = useState('Giá minh họa dùng cho đồ án');
-  const [vatPercentInput, setVatPercentInput] = useState('10');
+  const [vatPercentInput, setVatPercentInput] = useState('8');
   const [tiers, setTiers] = useState<EditableTier[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -116,14 +116,14 @@ export const TariffsView: React.FC<TariffsViewProps> = ({ userRole, onToast }) =
     setEditingRowVersion(null);
     setIsLocked(false);
     setCustomerType(presetType);
-    setEffectiveMonth(presetType === 'Business' ? 1 : 2);
+    setEffectiveMonth(12);
     setEffectiveYear(2026);
     setSourceLabel(
       presetType === 'Business'
-        ? 'Giá kinh doanh minh họa dùng cho đồ án'
-        : 'Giá minh họa dùng cho đồ án',
+        ? 'Giá kinh doanh mới hiệu lực kỳ sau'
+        : 'Giá sinh hoạt mới hiệu lực kỳ sau',
     );
-    setVatPercentInput('10');
+    setVatPercentInput('8');
     setTiers(
       presetType === 'Business'
         ? [

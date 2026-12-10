@@ -327,12 +327,13 @@ public sealed class InvoiceService
             }
 
             var isPaid = inv?.Payment is not null;
+            var isDraftInvoice = inv is null || inv.InvoiceStatus == InvoiceStatus.Draft;
 
             var matchesFilter = filter switch
             {
-                InvoiceListFilter.DraftOnly => inv is null,
-                InvoiceListFilter.UnpaidOnly => inv is not null && !isPaid,
-                InvoiceListFilter.PaidOnly => inv is not null && isPaid,
+                InvoiceListFilter.DraftOnly => isDraftInvoice,
+                InvoiceListFilter.UnpaidOnly => !isDraftInvoice && !isPaid,
+                InvoiceListFilter.PaidOnly => !isDraftInvoice && isPaid,
                 _ => true
             };
 

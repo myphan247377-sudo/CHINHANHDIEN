@@ -564,7 +564,7 @@ public sealed class WebBridgeHandler
 
             case "customers.save":
             {
-                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader);
+                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk);
                 var req = DeserializeParams<SaveCustomerMeterRequest>(p);
                 if (IsApiMode)
                 {
@@ -573,18 +573,21 @@ public sealed class WebBridgeHandler
 
                 var saved = await _customerService.SaveAsync(req);
                 var typeText = saved.CustomerType == CustomerType.Business ? "Kinh doanh" : "Sinh hoạt";
+                var accountSuffix = !string.IsNullOrWhiteSpace(req.AccountUsername) && !string.IsNullOrWhiteSpace(saved.LinkedUsername)
+                    ? $" – Tài khoản KH: {saved.LinkedUsername}"
+                    : string.Empty;
                 await LogActorAsync(
                     actor,
                     "Customer.Save",
                     "Customer",
                     saved.CustomerCode,
-                    $"{(req.CustomerId.HasValue ? "Cập nhật" : "Tạo mới")} hộ {saved.CustomerCode} ({saved.FullName}, {typeText}) – Công tơ {saved.MeterSerialNumber}.");
+                    $"{(req.CustomerId.HasValue ? "Cập nhật" : "Tạo mới")} hộ {saved.CustomerCode} ({saved.FullName}, {typeText}) – Công tơ {saved.MeterSerialNumber}{accountSuffix}.");
                 return saved;
             }
 
             case "customers.setActive":
             {
-                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader);
+                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk);
                 var meterId = GetInt(p, "meterId");
                 var isActive = GetBool(p, "isActive", true);
                 if (IsApiMode)
@@ -605,7 +608,7 @@ public sealed class WebBridgeHandler
 
             case "customers.deleteMeter":
             {
-                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader);
+                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk);
                 var meterId = GetInt(p, "meterId");
                 var force = GetBool(p, "force", false);
                 if (IsApiMode)
@@ -625,7 +628,7 @@ public sealed class WebBridgeHandler
 
             case "customers.replaceMeter":
             {
-                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader);
+                var actor = RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk);
                 var req = DeserializeParams<ReplaceMeterRequest>(p);
                 if (IsApiMode)
                 {

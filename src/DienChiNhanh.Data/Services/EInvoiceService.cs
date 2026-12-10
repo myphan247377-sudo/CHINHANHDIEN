@@ -362,6 +362,13 @@ public sealed class EInvoiceService
                 .FirstOrDefaultAsync(i => i.Id == request.OriginalInvoiceId, cancellationToken)
                 ?? throw new DomainValidationException("Không tìm thấy hóa đơn gốc cần điều chỉnh.");
 
+            if (original.InvoiceStatus == InvoiceStatus.Draft || original.InvoiceStatus == InvoiceStatus.Adjusted)
+            {
+                throw new DomainValidationException(
+                    $"Không thể điều chỉnh/thay thế hóa đơn ở trạng thái {original.InvoiceStatus}.",
+                    "InvoiceStatus");
+            }
+
             original.InvoiceStatus = InvoiceStatus.Adjusted;
 
             var baseSubtotal = request.Kind == InvoiceKind.Replacement ? original.SubtotalVnd : 0L;
@@ -457,7 +464,12 @@ public sealed class EInvoiceService
                 Lines: adjusted.Lines.Select(l => new InvoiceLineDetailDto(
                     l.TierOrder, l.TierDescription, l.FromKwh, l.ToKwh, l.Kwh, l.UnitPriceVnd, l.LineAmountVnd)).ToList(),
                 CarryoverKwh: adjusted.CarryoverKwh,
-                CustomerTypeSnapshot: adjusted.CustomerTypeSnapshot);
+                CustomerTypeSnapshot: adjusted.CustomerTypeSnapshot,
+                InvoiceSeries: adjusted.SeriesSymbol,
+                TaxAuthorityCode: adjusted.TaxAuthorityCode,
+                DueDate: adjusted.DueDate,
+                InvoiceStatus: adjusted.InvoiceStatus,
+                SignedAt: adjusted.SignedAt);
         }
         catch
         {
@@ -553,10 +565,16 @@ public sealed class EInvoiceService
             .ThenByDescending(v => v.EffectiveFrom)
             .FirstOrDefault();
 
-        var midChanges = allTariffs
-            .Where(v => v.EffectiveFrom > periodFrom && v.EffectiveFrom <= periodTo)
-            .OrderBy(v => v.EffectiveFrom)
-            .ToList();
+        var midChanges = baseVersion is null
+            ? []
+            : allTariffs
+                .Where(v => v.CustomerType == baseVersion.CustomerType &&
+                            v.EffectiveFrom > periodFrom &&
+                            v.EffectiveFrom <= periodTo)
+                .GroupBy(v => v.EffectiveFrom)
+                .OrderBy(g => g.Key)
+                .Select(g => g.OrderByDescending(v => v.Id).First())
+                .ToList();
 
         var selectedVersions = new List<(TariffVersion Version, DateOnly From, DateOnly To)>();
         if (baseVersion is not null)
@@ -623,9 +641,14 @@ public sealed class EInvoiceService
                     ThreeTimeSlotUsage? usage = null;
                     if (reading.NewIndexCd.HasValue && reading.NewIndexTd.HasValue)
                     {
-                        var bt = Math.Max(0, reading.NewIndex - reading.OldIndex);
-                        var cd = Math.Max(0, reading.NewIndexCd.Value - (reading.OldIndexCd ?? 0));
-                        var td = Math.Max(0, reading.NewIndexTd.Value - (reading.OldIndexTd ?? 0));
+                        var dialDigits = reading.Meter?.DialDigits ?? 5;
+                        var multiplier = reading.Meter?.Multiplier ?? 1.0m;
+                        var bt = TariffCalculator.CalculateConsumption(
+                            reading.OldIndex, reading.NewIndex, dialDigits, multiplier, reading.IsRollover);
+                        var cd = TariffCalculator.CalculateConsumption(
+                            reading.OldIndexCd ?? 0, reading.NewIndexCd.Value, dialDigits, multiplier, reading.IsRollover);
+                        var td = TariffCalculator.CalculateConsumption(
+                            reading.OldIndexTd ?? 0, reading.NewIndexTd.Value, dialDigits, multiplier, reading.IsRollover);
                         usage = new ThreeTimeSlotUsage(bt, td, cd);
                     }
 

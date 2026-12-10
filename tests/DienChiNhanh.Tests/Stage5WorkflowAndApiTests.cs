@@ -497,6 +497,355 @@ public sealed class Stage5WorkflowAndApiTests
         Assert.Equal(HttpStatusCode.OK, delUserRes.StatusCode);
     }
 
+    [Fact]
+    public async Task ReportAndDashboard_ExcludeDraftAndAdjustedInvoices_NoDoubleCounting()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        var customerService = new DienChiNhanh.Data.Services.CustomerMeterService(scope.ContextFactory);
+        var readingService = new DienChiNhanh.Data.Services.ReadingService(scope.ContextFactory);
+        var einvoiceService = new DienChiNhanh.Data.Services.EInvoiceService(scope.ContextFactory);
+        var invoiceService = new DienChiNhanh.Data.Services.InvoiceService(scope.ContextFactory);
+        var reportService = new DienChiNhanh.Data.Services.ReportService(scope.ContextFactory);
+        var dashboardService = new DienChiNhanh.Data.Services.DashboardService(scope.ContextFactory);
+        var portalService = new DienChiNhanh.Data.Services.CustomerPortalService(scope.ContextFactory);
+
+        var pe1289 = Assert.Single(await customerService.SearchAsync("PE01001289"));
+        await readingService.SaveDraftReadingAsync(pe1289.MeterId, 2026, 11, pe1289.InitialIndex + 350);
+
+        // 1. Tạo hóa đơn nháp Stage 5 -> không được tính vào Report/Dashboard, nhưng lọc DraftOnly vẫn thấy
+        var draftBatch = await einvoiceService.RunDraftBillingAsync(new RunDraftBillingRequest(2026, 11));
+        var draftInvoiceId = Assert.Single(draftBatch.InvoiceIds);
+
+        var draftReport = await reportService.GetPeriodReportAsync(2026, 11);
+        Assert.Equal(0, draftReport.InvoiceCount);
+        Assert.Equal(0, draftReport.TotalReceivableVnd);
+
+        var draftDashboard = await dashboardService.GetOverviewAsync(2026, 11);
+        Assert.Equal(0, draftDashboard.IssuedInvoiceCount);
+        Assert.Equal(1, draftDashboard.DraftReadingCount);
+
+        Assert.Single(await invoiceService.GetItemsByPeriodAsync(2026, 11, filter: InvoiceListFilter.DraftOnly));
+        Assert.Empty(await invoiceService.GetItemsByPeriodAsync(2026, 11, filter: InvoiceListFilter.UnpaidOnly));
+
+        // 2. Phát hành + Tạo hóa đơn thay thế -> hóa đơn gốc Adjusted không bị đếm trùng
+        await einvoiceService.PublishEInvoicesAsync(new PublishEInvoicesRequest(2026, 11, [draftInvoiceId]));
+        var replacement = await einvoiceService.CreateAdjustmentInvoiceAsync(new CreateAdjustmentInvoiceRequest(
+            OriginalInvoiceId: draftInvoiceId,
+            Kind: InvoiceKind.Replacement,
+            SurchargeVnd: 10000,
+            RefundVnd: 0,
+            Reason: "Điều chỉnh kiểm thử"));
+
+        Assert.NotNull(replacement.TaxAuthorityCode);
+        Assert.Equal(InvoiceStatus.Unpaid, replacement.InvoiceStatus);
+        Assert.Equal("1C26TĐL", replacement.InvoiceSeries);
+
+        var finalReport = await reportService.GetPeriodReportAsync(2026, 11);
+        Assert.Equal(1, finalReport.InvoiceCount);
+        Assert.Equal(replacement.TotalVnd, finalReport.TotalReceivableVnd);
+
+        var finalDashboard = await dashboardService.GetOverviewAsync(2026, 11);
+        Assert.Equal(1, finalDashboard.IssuedInvoiceCount);
+        Assert.Equal(replacement.TotalVnd, finalDashboard.TotalReceivableVnd);
+
+        var vatAging = await portalService.GetVatAndDebtAgingReportAsync(2026, 11);
+        Assert.Equal(replacement.TotalVnd, vatAging.TotalReceivableVnd);
+        Assert.Equal(1, vatAging.AgingBuckets.Sum(b => b.InvoiceCount));
+    }
+
+    [Fact]
+    public async Task ReplaceMeter_PreservesContractIdAndStage5Metadata_AndAppliesMultiplier()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        var customerService = new DienChiNhanh.Data.Services.CustomerMeterService(scope.ContextFactory);
+        var pe1295 = Assert.Single(await customerService.SearchAsync("PE01001295"));
+
+        int? originalContractId;
+        DateOnly? originalCalibrationDue;
+        await using (var db = await scope.ContextFactory.CreateDbContextAsync())
+        {
+            var oldMeter = await db.Meters.FirstAsync(m => m.Id == pe1295.MeterId);
+            oldMeter.Multiplier = 2.00m;
+            originalContractId = oldMeter.ContractId;
+            originalCalibrationDue = oldMeter.CalibrationDueDate;
+            await db.SaveChangesAsync();
+        }
+
+        Assert.NotNull(originalContractId);
+
+        var replaced = await customerService.ReplaceMeterAsync(new ReplaceMeterRequest(
+            OldMeterId: pe1295.MeterId,
+            PeriodYear: 2026,
+            PeriodMonth: 11,
+            OldMeterFinalIndex: pe1295.InitialIndex + 50,
+            NewMeterSerialNumber: "CT-NEW-1295",
+            NewMeterInitialIndex: 10,
+            Reason: "Thay công tơ 3 pha kiểm định"));
+
+        // (50 kWh delta) * HSN 2.0 = 100 kWh
+        Assert.Equal(100, replaced.OldMeterKwh);
+
+        await using var verifyDb = await scope.ContextFactory.CreateDbContextAsync();
+        var newMeter = await verifyDb.Meters.AsNoTracking().FirstAsync(m => m.Id == replaced.NewMeterId);
+        Assert.Equal(originalContractId, newMeter.ContractId);
+        Assert.Equal(2.00m, newMeter.Multiplier);
+        Assert.Equal(6, newMeter.DialDigits);
+        Assert.True(newMeter.IsAmr);
+        Assert.Equal(3, newMeter.PhaseType);
+        Assert.Equal(originalCalibrationDue, newMeter.CalibrationDueDate);
+    }
+
+    [Fact]
+    public async Task AiAssistant_TopConsumers_ReportsSpikeAnomalyCount()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        var customerService = new DienChiNhanh.Data.Services.CustomerMeterService(scope.ContextFactory);
+        var readingService = new DienChiNhanh.Data.Services.ReadingService(scope.ContextFactory);
+        var invoiceService = new DienChiNhanh.Data.Services.InvoiceService(scope.ContextFactory);
+        var dashboardService = new DienChiNhanh.Data.Services.DashboardService(scope.ContextFactory);
+        var reportService = new DienChiNhanh.Data.Services.ReportService(scope.ContextFactory);
+        var aiService = new DienChiNhanh.Data.Services.AiAssistantService(
+            scope.ContextFactory, dashboardService, readingService, reportService);
+
+        var pe1289 = Assert.Single(await customerService.SearchAsync("PE01001289"));
+        var r11 = await readingService.SaveDraftReadingAsync(pe1289.MeterId, 2026, 11, pe1289.InitialIndex + 100);
+        await invoiceService.IssueAsync(r11.Id);
+
+        // Kỳ 12/2026 tăng +100% (200 kWh so với 100 kWh) -> kích hoạt cảnh báo SpikeAnomaly (>50%)
+        await readingService.SaveDraftReadingAsync(pe1289.MeterId, 2026, 12, pe1289.InitialIndex + 300);
+
+        var res = await aiService.AskAsync(new AiQueryRequest("Top 5 hộ tiêu thụ điện cao nhất kỳ 12/2026", 2026, 12));
+        Assert.Contains("Phát hiện 1 cảnh báo sản lượng tăng đột biến", res.Answer);
+    }
+
+    [Fact]
+    public async Task TariffService_EditHouseholdVersion_PreservesOtherTariffGroups()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        var tariffService = new DienChiNhanh.Data.Services.TariffService(scope.ContextFactory);
+
+        var versions = await tariffService.GetAllAsync();
+        var qd2892 = versions.First(v => v.EffectiveFrom == new DateOnly(2026, 11, 1));
+        Assert.False(qd2892.IsLocked);
+
+        int totalTiersBefore;
+        await using (var db = await scope.ContextFactory.CreateDbContextAsync())
+        {
+            totalTiersBefore = await db.TariffTiers.CountAsync(t => t.TariffVersionId == qd2892.Id);
+        }
+        Assert.True(totalTiersBefore > 20);
+
+        var saved = await tariffService.SaveAsync(new SaveTariffVersionRequest(
+            Id: qd2892.Id,
+            EffectiveFrom: qd2892.EffectiveFrom,
+            SourceLabel: "QĐ 2892/QĐ-BCT (Đã cập nhật ghi chú)",
+            VatBasisPoints: 800,
+            Tiers: qd2892.Tiers,
+            CustomerType: CustomerType.Household,
+            RowVersion: qd2892.RowVersion));
+
+        Assert.Equal("QĐ 2892/QĐ-BCT (Đã cập nhật ghi chú)", saved.SourceLabel);
+
+        await using var verifyDb = await scope.ContextFactory.CreateDbContextAsync();
+        var totalTiersAfter = await verifyDb.TariffTiers.CountAsync(t => t.TariffVersionId == qd2892.Id);
+        Assert.Equal(totalTiersBefore, totalTiersAfter);
+    }
+
+    [Fact]
+    public async Task PaymentService_CounterPayment_CancelsOpenCutoffAndTriggersReconnect()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        var customerService = new DienChiNhanh.Data.Services.CustomerMeterService(scope.ContextFactory);
+        var readingService = new DienChiNhanh.Data.Services.ReadingService(scope.ContextFactory);
+        var invoiceService = new DienChiNhanh.Data.Services.InvoiceService(scope.ContextFactory);
+        var einvoiceService = new DienChiNhanh.Data.Services.EInvoiceService(scope.ContextFactory);
+        var cutoffService = new DienChiNhanh.Data.Services.DebtCutoffService(scope.ContextFactory);
+        var paymentService = new DienChiNhanh.Data.Services.PaymentService(scope.ContextFactory);
+
+        var pe1289 = Assert.Single(await customerService.SearchAsync("PE01001289"));
+        var pe1290 = Assert.Single(await customerService.SearchAsync("PE01001290"));
+        var pe1296 = Assert.Single(await customerService.SearchAsync("PE01001296"));
+
+        var r1 = await readingService.SaveDraftReadingAsync(pe1289.MeterId, 2026, 11, pe1289.InitialIndex + 100);
+        var inv1 = await invoiceService.IssueAsync(r1.Id);
+        var r2 = await readingService.SaveDraftReadingAsync(pe1290.MeterId, 2026, 11, pe1290.InitialIndex + 150);
+        var inv2 = await invoiceService.IssueAsync(r2.Id);
+
+        // Chặn thu tiền hóa đơn Draft Stage 5
+        await readingService.SaveDraftReadingAsync(pe1296.MeterId, 2026, 11, pe1296.InitialIndex + 50);
+        var draftBatch = await einvoiceService.RunDraftBillingAsync(new RunDraftBillingRequest(2026, 11));
+        var draftInvId = Assert.Single(draftBatch.InvoiceIds);
+        await Assert.ThrowsAsync<DienChiNhanh.Core.Billing.DomainValidationException>(() =>
+            paymentService.RecordFullPaymentAsync(draftInvId));
+
+        // Inv1: đã thực thi cắt điện -> thu tiền tại quầy phải tự mở lại hợp đồng & tạo lệnh tái lập
+        var cutoff1 = await cutoffService.ProposeCutoffAsync(new ProposeCutoffRequest(inv1.InvoiceId, "nvkd01"));
+        await cutoffService.ApproveCutoffAsync(cutoff1.Id, "giamdoc");
+        await cutoffService.ExecuteCutoffAsync(new ExecuteCutoffRequest(cutoff1.Id, "ghidien", "SEAL-C1"));
+
+        // Inv2: mới duyệt cắt điện -> thu tiền tại quầy phải hủy lệnh cắt sang CancelledPaid
+        var cutoff2 = await cutoffService.ProposeCutoffAsync(new ProposeCutoffRequest(inv2.InvoiceId, "nvkd01"));
+        await cutoffService.ApproveCutoffAsync(cutoff2.Id, "giamdoc");
+
+        await paymentService.RecordFullPaymentAsync(inv1.InvoiceId, note: "Thu quầy tái lập");
+        await paymentService.RecordFullPaymentAsync(inv2.InvoiceId, note: "Thu quầy hủy cắt");
+
+        await using var verifyDb = await scope.ContextFactory.CreateDbContextAsync();
+        var contract1 = await verifyDb.ElectricityContracts.FirstAsync(c => c.CustomerId == pe1289.CustomerId);
+        Assert.Equal(ContractStatus.Active, contract1.Status);
+        Assert.True(await verifyDb.CutoffOrders.AnyAsync(o =>
+            o.InvoiceId == inv1.InvoiceId &&
+            o.OrderType == CutoffOrderType.Reconnect &&
+            o.Status == CutoffOrderStatus.Approved));
+
+        var order2 = await verifyDb.CutoffOrders.FirstAsync(o => o.Id == cutoff2.Id);
+        Assert.Equal(CutoffOrderStatus.CancelledPaid, order2.Status);
+    }
+
+    [Fact]
+    public async Task RbacAlignment_DirectorCanSaveTariff_ClerkCanManageCustomersAndScanOverdue()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        await using var factory = CreateApiFactory(scope);
+
+        using var directorClient = factory.CreateClient();
+        var directorLogin = await LoginAsync(directorClient, "giamdoc", "123456");
+        directorClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", directorLogin.Token);
+
+        var tariffPayload = new SaveTariffApiRequest(
+            Id: null,
+            EffectiveFrom: new DateOnly(2027, 1, 1),
+            EffectiveYear: 2027,
+            EffectiveMonth: 1,
+            SourceLabel: "Biểu giá 2027 thử nghiệm RBAC",
+            VatBasisPoints: 800,
+            Tiers: [new DienChiNhanh.Core.Billing.TariffTierSpec(1, 100, 2000), new DienChiNhanh.Core.Billing.TariffTierSpec(2, null, 2500)],
+            CustomerType: CustomerType.Household);
+
+        var directorLegacyRes = await directorClient.PostAsJsonAsync("/api/tariffs", tariffPayload, JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, directorLegacyRes.StatusCode);
+
+        var tariffPayloadV1 = tariffPayload with
+        {
+            EffectiveFrom = new DateOnly(2027, 2, 1),
+            EffectiveMonth = 2,
+            SourceLabel = "Biểu giá v1 2027 thử nghiệm RBAC"
+        };
+        var directorV1Res = await directorClient.PostAsJsonAsync("/api/v1/tariffs/versions", tariffPayloadV1, JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, directorV1Res.StatusCode);
+
+        using var clerkClient = factory.CreateClient();
+        var clerkLogin = await LoginAsync(clerkClient, "nvkd01", "123456");
+        clerkClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", clerkLogin.Token);
+
+        var saveCustomerRes = await clerkClient.PostAsJsonAsync("/api/customers", new SaveCustomerMeterRequest(
+            CustomerId: null,
+            MeterId: null,
+            CustomerCode: "PE01009999",
+            FullName: "Hộ NVKD Tạo Mới",
+            Address: "10 Nguyễn Trãi",
+            MeterSerialNumber: "CT-NVKD-9999",
+            StartYear: 2026,
+            StartMonth: 11,
+            InitialIndex: 0), JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, saveCustomerRes.StatusCode);
+
+        var scanOverdueRes = await clerkClient.PostAsJsonAsync("/api/v1/cutoffs/scan-overdue", new { }, JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, scanOverdueRes.StatusCode);
+    }
+
+    [Fact]
+    public async Task CreateCustomerWithAccount_CreatesLinkedCustomerUserAndAllowsLogin()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        await using var factory = CreateApiFactory(scope);
+
+        using var adminClient = factory.CreateClient();
+        var adminLogin = await LoginAsync(adminClient, "admin", "admin123");
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminLogin.Token);
+
+        // 1. Yêu cầu tạo hộ kèm tài khoản nhưng thiếu tên đăng nhập/mật khẩu -> 400 BadRequest và không tạo hộ rác
+        var missingAccountRes = await adminClient.PostAsJsonAsync("/api/customers", new SaveCustomerMeterRequest(
+            CustomerId: null,
+            MeterId: null,
+            CustomerCode: "PE01008887",
+            FullName: "Hộ Thiếu Tài Khoản",
+            Address: "88 Lê Duẩn",
+            MeterSerialNumber: "CT-2026-8887",
+            StartYear: 2026,
+            StartMonth: 11,
+            InitialIndex: 0,
+            RequireCustomerAccount: true), JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, missingAccountRes.StatusCode);
+        Assert.Empty((await adminClient.GetFromJsonAsync<List<CustomerMeterDto>>("/api/customers?searchText=PE01008887", JsonOptions))!);
+
+        // 2. Tên đăng nhập trùng với tài khoản đã có ('khachhang') -> 400 BadRequest và rollback hộ/công tơ
+        var dupUsernameRes = await adminClient.PostAsJsonAsync("/api/customers", new SaveCustomerMeterRequest(
+            CustomerId: null,
+            MeterId: null,
+            CustomerCode: "PE01008888",
+            FullName: "Hộ Trùng Tài Khoản",
+            Address: "88 Lê Duẩn",
+            MeterSerialNumber: "CT-2026-8888",
+            StartYear: 2026,
+            StartMonth: 11,
+            InitialIndex: 0,
+            AccountUsername: "khachhang",
+            AccountPassword: "pass8888",
+            RequireCustomerAccount: true), JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, dupUsernameRes.StatusCode);
+        Assert.Empty((await adminClient.GetFromJsonAsync<List<CustomerMeterDto>>("/api/customers?searchText=PE01008888", JsonOptions))!);
+
+        // 3. Tạo hộ mới kèm tài khoản khách hàng hợp lệ -> 200 OK và gắn LinkedUsername
+        var createRes = await adminClient.PostAsJsonAsync("/api/customers", new SaveCustomerMeterRequest(
+            CustomerId: null,
+            MeterId: null,
+            CustomerCode: "PE01008888",
+            FullName: "Phạm Minh Tuấn",
+            Address: "88 Lê Duẩn, Quận 1",
+            MeterSerialNumber: "CT-2026-8888",
+            StartYear: 2026,
+            StartMonth: 11,
+            InitialIndex: 100,
+            AccountUsername: "kh_8888",
+            AccountPassword: "pass8888",
+            RequireCustomerAccount: true), JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, createRes.StatusCode);
+
+        var created = await createRes.Content.ReadFromJsonAsync<CustomerMeterDto>(JsonOptions);
+        Assert.NotNull(created);
+        Assert.Equal("kh_8888", created!.LinkedUsername);
+
+        var searched = Assert.Single((await adminClient.GetFromJsonAsync<List<CustomerMeterDto>>("/api/customers?searchText=PE01008888", JsonOptions))!);
+        Assert.Equal("kh_8888", searched.LinkedUsername);
+
+        // 4. Phát hành hóa đơn cho cả PE01008888 và PE01001289
+        var pe1289 = Assert.Single((await adminClient.GetFromJsonAsync<List<CustomerMeterDto>>("/api/customers?searchText=PE01001289", JsonOptions))!);
+        var readingService = new DienChiNhanh.Data.Services.ReadingService(scope.ContextFactory);
+        var invoiceService = new DienChiNhanh.Data.Services.InvoiceService(scope.ContextFactory);
+
+        var r1 = await readingService.SaveDraftReadingAsync(pe1289.MeterId, 2026, 11, pe1289.InitialIndex + 50);
+        await invoiceService.IssueAsync(r1.Id);
+        var r2 = await readingService.SaveDraftReadingAsync(created.MeterId, 2026, 11, created.InitialIndex + 120);
+        await invoiceService.IssueAsync(r2.Id);
+
+        // 5. Khách hàng đăng nhập bằng tài khoản vừa tạo -> thành công và chỉ thấy hóa đơn của riêng hộ PE01008888
+        using var customerClient = factory.CreateClient();
+        var loginRes = await customerClient.PostAsJsonAsync("/api/auth/login", new { username = "kh_8888", password = "pass8888" });
+        Assert.Equal(HttpStatusCode.OK, loginRes.StatusCode);
+        var loginJson = await loginRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var userObj = loginJson.GetProperty("user");
+        Assert.Equal("Customer", userObj.GetProperty("role").GetString());
+        Assert.Equal(created.CustomerId, userObj.GetProperty("customerId").GetInt32());
+        Assert.Equal("PE01008888", userObj.GetProperty("customerCode").GetString());
+
+        var token = loginJson.GetProperty("token").GetString();
+        customerClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var invoices = await customerClient.GetFromJsonAsync<List<InvoiceListItemDto>>("/api/invoices?year=2026&month=11", JsonOptions);
+        var onlyInvoice = Assert.Single(invoices!);
+        Assert.Equal("PE01008888", onlyInvoice.CustomerCode);
+    }
+
     private static WebApplicationFactory<Program> CreateApiFactory(SqlServerTestScope scope)
     {
         var dynamicFactory = (DynamicAppDbContextFactory)scope.ContextFactory;

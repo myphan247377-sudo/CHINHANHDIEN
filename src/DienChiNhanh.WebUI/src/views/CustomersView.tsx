@@ -11,6 +11,9 @@ import {
   Loader2,
   ArrowLeftRight,
   Trash2,
+  KeyRound,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { BridgeError, invoke } from '../lib/bridge';
 import { formatNumber, formatPeriod } from '../lib/format';
@@ -34,7 +37,7 @@ const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const YEARS = [2024, 2025, 2026, 2027, 2028, 2029];
 
 export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast }) => {
-  const canEdit = userRole === 'Admin' || userRole === 'MeterReader';
+  const canEdit = userRole === 'Admin' || userRole === 'MeterReader' || userRole === 'BillingClerk';
 
   const [items, setItems] = useState<CustomerMeterDto[]>([]);
   const [replacements, setReplacements] = useState<MeterReplacementDto[]>([]);
@@ -54,9 +57,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
   const [address, setAddress] = useState('');
   const [customerType, setCustomerType] = useState<CustomerType>('Household');
   const [meterSerialNumber, setMeterSerialNumber] = useState('');
-  const [startMonth, setStartMonth] = useState(1);
+  const [startMonth, setStartMonth] = useState(11);
   const [startYear, setStartYear] = useState(2026);
   const [initialIndexInput, setInitialIndexInput] = useState('0');
+  const [linkedUsername, setLinkedUsername] = useState<string | null>(null);
+  const [accountUsername, setAccountUsername] = useState('');
+  const [accountPassword, setAccountPassword] = useState('');
+  const [showAccountPassword, setShowAccountPassword] = useState(false);
+  const [accountUsernameTouched, setAccountUsernameTouched] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [confirmToggleOpen, setConfirmToggleOpen] = useState(false);
@@ -94,6 +102,11 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
       setStartMonth(item.startMonth);
       setStartYear(item.startYear);
       setInitialIndexInput(String(item.initialIndex));
+      setLinkedUsername(item.linkedUsername ?? null);
+      setAccountUsername('');
+      setAccountPassword('');
+      setShowAccountPassword(false);
+      setAccountUsernameTouched(false);
       setFormError(null);
       void loadReplacements(item.customerId);
     },
@@ -111,9 +124,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
     setAddress('');
     setCustomerType('Household');
     setMeterSerialNumber('');
-    setStartMonth(1);
+    setStartMonth(11);
     setStartYear(2026);
     setInitialIndexInput('0');
+    setLinkedUsername(null);
+    setAccountUsername('');
+    setAccountPassword('');
+    setShowAccountPassword(false);
+    setAccountUsernameTouched(false);
     setFormError(null);
     setReplacements([]);
   }, []);
@@ -172,6 +190,26 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
       return;
     }
 
+    const isCreating = !editingCustomerId;
+    const trimmedAccountUsername = accountUsername.trim().toLowerCase();
+    const hasAnyAccountInput = trimmedAccountUsername.length > 0 || accountPassword.length > 0;
+    const shouldValidateAccount = isCreating || (!linkedUsername && hasAnyAccountInput);
+
+    if (shouldValidateAccount) {
+      if (trimmedAccountUsername.length < 3) {
+        setFormError('Tên đăng nhập khách hàng phải có ít nhất 3 ký tự.');
+        return;
+      }
+      if (/\s/.test(trimmedAccountUsername)) {
+        setFormError('Tên đăng nhập khách hàng không được chứa khoảng trắng.');
+        return;
+      }
+      if (accountPassword.length < 6) {
+        setFormError('Mật khẩu tài khoản khách hàng phải có ít nhất 6 ký tự.');
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const saved = await invoke<CustomerMeterDto>('customers.save', {
@@ -186,11 +224,17 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
         initialIndex: parsedIndex,
         customerType,
         customerRowVersion: editingCustomerRowVersion,
+        accountUsername: shouldValidateAccount ? trimmedAccountUsername : null,
+        accountPassword: shouldValidateAccount ? accountPassword : null,
+        requireCustomerAccount: isCreating,
       });
 
       onToast({
         kind: 'success',
-        message: `Đã lưu hộ ${saved.customerCode} – ${saved.fullName} (Công tơ ${saved.meterSerialNumber}).`,
+        message:
+          shouldValidateAccount && saved.linkedUsername
+            ? `Đã lưu hộ ${saved.customerCode} – ${saved.fullName} và tạo tài khoản khách hàng '${saved.linkedUsername}'.`
+            : `Đã lưu hộ ${saved.customerCode} – ${saved.fullName} (Công tơ ${saved.meterSerialNumber}).`,
       });
       await loadList(saved.meterId);
     } catch (err) {
@@ -386,7 +430,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
                         }`}
                       >
                         <td className="py-2.5 px-3 font-mono font-semibold text-[var(--accent-text)]">
-                          {row.customerCode}
+                          <div>{row.customerCode}</div>
+                          {row.linkedUsername && (
+                            <div className="text-[10.5px] font-normal text-[var(--text-muted)]">
+                              @{row.linkedUsername}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="font-medium text-[var(--text-primary)] truncate max-w-[160px]">
@@ -515,7 +564,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
                   type="text"
                   disabled={!canEdit}
                   value={customerCode}
-                  onChange={(e) => setCustomerCode(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomerCode(val);
+                    if (!editingCustomerId && !accountUsernameTouched) {
+                      setAccountUsername(val.trim().toLowerCase().replace(/\s+/g, ''));
+                    }
+                  }}
                   placeholder="VD: KH004"
                   className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] font-mono uppercase text-[var(--text-primary)] outline-none disabled:opacity-60"
                 />
@@ -644,6 +699,94 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
                   />
                 </div>
               </div>
+            </div>
+
+            <div className="pt-2 border-t border-[var(--border)]">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  Tài khoản đăng nhập khách hàng
+                </span>
+                {!editingCustomerId ? (
+                  <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] font-medium">
+                    Bắt buộc
+                  </span>
+                ) : linkedUsername ? (
+                  <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--success-soft)] text-[var(--success-text)] font-medium">
+                    Đã gắn tài khoản
+                  </span>
+                ) : (
+                  <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--warning-soft)] text-[var(--warning-text)] font-medium">
+                    Chưa có tài khoản
+                  </span>
+                )}
+              </div>
+
+              {editingCustomerId && linkedUsername ? (
+                <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] text-[12px] flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[var(--text-secondary)]">
+                      Tài khoản đang gắn:{' '}
+                      <span className="font-mono font-semibold text-[var(--accent-text)]">
+                        @{linkedUsername}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Khách hàng dùng tài khoản này để đăng nhập xem hóa đơn. Đổi mật khẩu hoặc khóa tài khoản tại mục 07 · Quản trị tài khoản.
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                        Tên đăng nhập {!editingCustomerId ? '*' : ''}
+                      </label>
+                      <input
+                        type="text"
+                        disabled={!canEdit}
+                        value={accountUsername}
+                        onChange={(e) => {
+                          setAccountUsernameTouched(true);
+                          setAccountUsername(e.target.value);
+                        }}
+                        placeholder="VD: kh004"
+                        className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] font-mono lowercase text-[var(--text-primary)] outline-none disabled:opacity-60"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                        Mật khẩu đăng nhập {!editingCustomerId ? '*' : ''}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showAccountPassword ? 'text' : 'password'}
+                          disabled={!canEdit}
+                          value={accountPassword}
+                          onChange={(e) => setAccountPassword(e.target.value)}
+                          placeholder="Ít nhất 6 ký tự"
+                          className="w-full h-8.5 pl-2.5 pr-8 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] text-[var(--text-primary)] outline-none disabled:opacity-60"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowAccountPassword((v) => !v)}
+                          title={showAccountPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          {showAccountPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {!editingCustomerId
+                      ? 'Khách hàng dùng tài khoản này để đăng nhập phần mềm và chỉ xem được hóa đơn tiền điện của riêng hộ mình.'
+                      : 'Hộ này chưa có tài khoản khách hàng. Nhập tên đăng nhập & mật khẩu nếu muốn tạo và gắn ngay cho hộ.'}
+                  </p>
+                </div>
+              )}
             </div>
 
             {canEdit && (

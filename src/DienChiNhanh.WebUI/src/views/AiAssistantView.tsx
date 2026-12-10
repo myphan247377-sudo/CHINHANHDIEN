@@ -31,12 +31,12 @@ interface AiAssistantViewProps {
 }
 
 const SAMPLE_PROMPTS = [
-  'Kỳ 01/2026 còn những hộ nào nợ tiền điện?',
-  'Hộ nào chưa ghi điện hoặc đang là nháp kỳ 01/2026?',
-  'So sánh sản lượng điện kỳ 02/2026 với tháng trước',
-  'Top 5 hộ tiêu thụ điện cao nhất kỳ 01/2026',
-  'Thống kê doanh thu và phương thức thanh toán kỳ 01/2026',
-  'Tra cứu lịch sử sử dụng điện của hộ KH001',
+  'Kỳ 11/2026 còn những hộ nào nợ tiền điện?',
+  'Hộ nào chưa ghi điện hoặc đang là nháp kỳ 11/2026?',
+  'So sánh sản lượng điện kỳ 11/2026 với tháng trước',
+  'Top 5 hộ tiêu thụ điện cao nhất kỳ 11/2026',
+  'Thống kê doanh thu và phương thức thanh toán kỳ 11/2026',
+  'Tra cứu lịch sử sử dụng điện của hộ PE01001289',
 ];
 
 const PROTOCOL_OPTIONS: { value: AiProtocol; label: string }[] = [
@@ -49,7 +49,7 @@ const PROTOCOL_OPTIONS: { value: AiProtocol; label: string }[] = [
 
 export const AiAssistantView: React.FC<AiAssistantViewProps> = ({ onToast }) => {
   const [year, setYear] = useState(2026);
-  const [month, setMonth] = useState(1);
+  const [month, setMonth] = useState(11);
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [response, setResponse] = useState<AiQueryResponse | null>(null);
@@ -254,7 +254,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({ onToast }) => 
         <div>
           <h1 className="text-[17px] font-semibold tracking-tight text-[var(--text-primary)] flex items-center gap-2">
             <Sparkles className="w-4.5 h-4.5 text-[var(--accent-text)]" />
-            7. Trợ lý AI Phân tích dữ liệu chi nhánh
+            8. Trợ lý AI Phân tích dữ liệu chi nhánh
           </h1>
           <p className="text-[12px] text-[var(--text-muted)]">
             Hỏi bằng tiếng Việt tự nhiên về công nợ, sản lượng, đối soát kỳ trước &amp; cảnh báo bất thường (hỗ trợ Offline SQL, Gemini &amp; API bên thứ 3).
@@ -609,7 +609,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({ onToast }) => 
           type="text"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Nhập câu hỏi tiếng Việt (VD: Kỳ 01/2026 còn những hộ nào nợ trên 200.000 đ?)"
+          placeholder="Nhập câu hỏi tiếng Việt (VD: Kỳ 11/2026 còn những hộ nào nợ trên 200.000 đ?)"
           className="flex-1 min-w-[240px] h-9 px-3 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] text-[var(--text-primary)] outline-none"
         />
         <button

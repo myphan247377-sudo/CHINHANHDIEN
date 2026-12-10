@@ -472,7 +472,7 @@ public sealed class AiAssistantService
             .ToList();
 
         var spikeAlerts = overview.Alerts
-            .Where(a => string.Equals(a.Kind, "ConsumptionSpike", StringComparison.OrdinalIgnoreCase))
+            .Where(a => string.Equals(a.Kind, "SpikeAnomaly", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         var answer = topConsumers.Count == 0

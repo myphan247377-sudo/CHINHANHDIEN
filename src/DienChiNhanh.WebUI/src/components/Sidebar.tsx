@@ -45,7 +45,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     label: 'Khách hàng & công tơ',
     shortLabel: 'Khách hàng',
     description: 'Quản lý hộ Sinh hoạt / Kinh doanh & đổi công tơ',
-    allowedRoles: ['Admin', 'BranchDirector', 'MeterReader'],
+    allowedRoles: ['Admin', 'BranchDirector', 'MeterReader', 'BillingClerk'],
     icon: Users,
   },
   {

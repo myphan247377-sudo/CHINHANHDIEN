@@ -41,7 +41,7 @@ export const ReadingsView: React.FC<ReadingsViewProps> = ({
   const canWrite = userRole === 'Admin' || userRole === 'MeterReader';
 
   const [year, setYear] = useState(2026);
-  const [month, setMonth] = useState(1);
+  const [month, setMonth] = useState(11);
   const [searchText, setSearchText] = useState('');
   const [entries, setEntries] = useState<ReadingEntryDto[]>([]);
   const [selectedMeterId, setSelectedMeterId] = useState<number | null>(null);

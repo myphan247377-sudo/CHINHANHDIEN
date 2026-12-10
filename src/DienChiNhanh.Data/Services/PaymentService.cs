@@ -31,10 +31,18 @@ public sealed class PaymentService
         {
             var invoice = await db.Invoices
                 .Include(i => i.Payment)
+                .Include(i => i.Contract)
                 .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken)
                 ?? throw new DomainValidationException("Không tìm thấy hóa đơn để thu tiền.");
 
-            if (invoice.Payment is not null)
+            if (invoice.InvoiceStatus == InvoiceStatus.Draft || invoice.InvoiceStatus == InvoiceStatus.Adjusted)
+            {
+                throw new DomainValidationException(
+                    $"Không thể thu tiền cho hóa đơn ở trạng thái {invoice.InvoiceStatus}.",
+                    "InvoiceStatus");
+            }
+
+            if (invoice.Payment is not null || invoice.InvoiceStatus == InvoiceStatus.Paid)
             {
                 throw new DomainValidationException(
                     $"Hóa đơn {invoice.InvoiceNumber} đã được thu tiền trước đó.");
@@ -51,6 +59,39 @@ public sealed class PaymentService
 
             db.Payments.Add(payment);
             invoice.InvoiceStatus = InvoiceStatus.Paid;
+
+            // Hủy lệnh cắt điện đang mở và tự sinh lệnh tái lập nếu hợp đồng đang tạm ngừng vì nợ
+            var openCutoffs = await db.CutoffOrders
+                .Where(o => o.InvoiceId == invoice.Id &&
+                            o.OrderType == CutoffOrderType.Cutoff &&
+                            (o.Status == CutoffOrderStatus.Proposed ||
+                             o.Status == CutoffOrderStatus.Approved ||
+                             o.Status == CutoffOrderStatus.Notified24h))
+                .ToListAsync(cancellationToken);
+
+            foreach (var o in openCutoffs)
+            {
+                o.Status = CutoffOrderStatus.CancelledPaid;
+                o.Note = $"{o.Note} | Tự động hủy do đã thu tiền tại quầy.".Trim(' ', '|');
+            }
+
+            if (invoice.Contract is not null && invoice.Contract.Status == ContractStatus.SuspendedForDebt)
+            {
+                invoice.Contract.Status = ContractStatus.Active;
+                db.CutoffOrders.Add(new CutoffOrder
+                {
+                    InvoiceId = invoice.Id,
+                    ContractId = invoice.Contract.Id,
+                    OrderCode = $"TL-{DateTime.UtcNow:yyyyMMddHHmmss}-{invoice.Id}",
+                    OrderType = CutoffOrderType.Reconnect,
+                    Status = CutoffOrderStatus.Approved,
+                    ProposedBy = "system-counter",
+                    ApprovedBy = "system-auto",
+                    ApprovedAt = DateTime.UtcNow,
+                    Note = "Tự động phát lệnh tái lập cấp điện (<= 24h) sau khi thu đủ tiền tại quầy."
+                });
+            }
+
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 

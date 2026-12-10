@@ -22,7 +22,7 @@ export const ReplaceMeterModal: React.FC<ReplaceMeterModalProps> = ({
   onSuccess,
   onToast,
 }) => {
-  const [periodMonth, setPeriodMonth] = useState(1);
+  const [periodMonth, setPeriodMonth] = useState(11);
   const [periodYear, setPeriodYear] = useState(2026);
   const [oldMeterFinalInput, setOldMeterFinalInput] = useState('');
   const [newMeterSerialNumber, setNewMeterSerialNumber] = useState('');
@@ -33,7 +33,7 @@ export const ReplaceMeterModal: React.FC<ReplaceMeterModalProps> = ({
 
   useEffect(() => {
     if (open && target) {
-      setPeriodMonth(target.startMonth || 1);
+      setPeriodMonth(target.startMonth || 11);
       setPeriodYear(target.startYear || 2026);
       setOldMeterFinalInput('');
       setNewMeterSerialNumber('');

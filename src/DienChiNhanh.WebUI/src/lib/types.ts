@@ -109,6 +109,7 @@ export interface CustomerMeterDto {
   hasReadingHistory: boolean;
   customerType: CustomerType;
   customerRowVersion?: string | null;
+  linkedUsername?: string | null;
 }
 
 export interface SaveCustomerMeterRequest {
@@ -123,6 +124,9 @@ export interface SaveCustomerMeterRequest {
   initialIndex: number;
   customerType: CustomerType;
   customerRowVersion?: string | null;
+  accountUsername?: string | null;
+  accountPassword?: string | null;
+  requireCustomerAccount?: boolean;
 }
 
 export type ReadingStatus = 'Draft' | 'Issued';

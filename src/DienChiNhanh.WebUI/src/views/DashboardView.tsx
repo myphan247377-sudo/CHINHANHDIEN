@@ -30,7 +30,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onToast,
 }) => {
   const [year, setYear] = useState(2026);
-  const [month, setMonth] = useState(1);
+  const [month, setMonth] = useState(11);
   const [overview, setOverview] = useState<DashboardOverviewDto | null>(null);
   const [chartMode, setChartMode] = useState<'revenue' | 'kwh'>('revenue');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);

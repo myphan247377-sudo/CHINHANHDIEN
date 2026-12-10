@@ -21,9 +21,9 @@
     <AssemblyTitle>Điện Chi Nhánh</AssemblyTitle>
     <Product>Điện Chi Nhánh – Quản lý &amp; Tính tiền điện</Product>
     <Company>Điện Chi Nhánh</Company>
-    <Version>5.0.3</Version>
-    <AssemblyVersion>5.0.3.0</AssemblyVersion>
-    <FileVersion>5.0.3.0</FileVersion>
+    <Version>5.0.4</Version>
+    <AssemblyVersion>5.0.4.0</AssemblyVersion>
+    <FileVersion>5.0.4.0</FileVersion>
     <Description>Ứng dụng quản lý và tính tiền điện sinh hoạt (Mô phỏng đồ án)</Description>
   </PropertyGroup>
 

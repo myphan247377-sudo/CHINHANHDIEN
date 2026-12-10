@@ -17,7 +17,8 @@ public sealed record CustomerMeterDto(
     bool MeterIsActive,
     bool HasReadingHistory,
     CustomerType CustomerType = CustomerType.Household,
-    string? CustomerRowVersion = null);
+    string? CustomerRowVersion = null,
+    string? LinkedUsername = null);
 
 public sealed record SaveCustomerMeterRequest(
     int? CustomerId,
@@ -30,7 +31,10 @@ public sealed record SaveCustomerMeterRequest(
     int StartMonth,
     int InitialIndex,
     CustomerType CustomerType = CustomerType.Household,
-    string? CustomerRowVersion = null);
+    string? CustomerRowVersion = null,
+    string? AccountUsername = null,
+    string? AccountPassword = null,
+    bool RequireCustomerAccount = false);
 
 public sealed record TariffVersionDto(
     int Id,

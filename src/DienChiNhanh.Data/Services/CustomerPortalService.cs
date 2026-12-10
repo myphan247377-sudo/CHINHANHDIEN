@@ -298,7 +298,11 @@ public sealed class CustomerPortalService
         var invoices = await db.Invoices
             .AsNoTracking()
             .Include(i => i.Payment)
-            .Where(i => i.PeriodYear == year && i.PeriodMonth == month && i.InvoiceStatus != InvoiceStatus.Draft)
+            .Where(i => i.PeriodYear == year &&
+                        i.PeriodMonth == month &&
+                        i.InvoiceStatus != InvoiceStatus.Draft &&
+                        i.InvoiceStatus != InvoiceStatus.PendingTaxCode &&
+                        i.InvoiceStatus != InvoiceStatus.Adjusted)
             .ToListAsync(cancellationToken);
 
         long totalKwh = invoices.Sum(i => (long)i.ConsumptionKwh);

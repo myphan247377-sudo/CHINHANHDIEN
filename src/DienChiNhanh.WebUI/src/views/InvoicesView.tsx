@@ -56,6 +56,7 @@ const PAYMENT_METHODS: { key: PaymentMethod; label: string }[] = [
   { key: 'Cash', label: 'Tiền mặt tại quầy' },
   { key: 'BankTransfer', label: 'Chuyển khoản VietQR' },
   { key: 'EWallet', label: 'Ví điện tử' },
+  { key: 'AutoDebit', label: 'Trích nợ tự động' },
 ];
 
 function formatPaymentMethodText(method: PaymentMethod | null | undefined): string {
@@ -64,6 +65,8 @@ function formatPaymentMethodText(method: PaymentMethod | null | undefined): stri
       return 'Chuyển khoản VietQR';
     case 'EWallet':
       return 'Ví điện tử';
+    case 'AutoDebit':
+      return 'Trích nợ tự động';
     default:
       return 'Tiền mặt';
   }
@@ -80,7 +83,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const canCollectRole = userRole === 'Admin' || userRole === 'Cashier';
 
   const [year, setYear] = useState(focusNav?.year ?? 2026);
-  const [month, setMonth] = useState(focusNav?.month ?? 1);
+  const [month, setMonth] = useState(focusNav?.month ?? 11);
   const [filter, setFilter] = useState<InvoiceListFilter>('All');
   const [searchText, setSearchText] = useState('');
 
@@ -352,7 +355,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       {/* Filter & Search Bar */}
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)]">
-          {FILTERS.map((f) => (
+          {FILTERS.filter((f) => userRole !== 'Customer' || f.key !== 'DraftOnly').map((f) => (
             <button
               key={f.key}
               type="button"
@@ -395,7 +398,9 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
               <div className="py-16 px-4 text-center text-[12.5px] text-[var(--text-muted)]">
                 {loadingList
                   ? 'Đang tải danh sách...'
-                  : `Chưa có bản ghi chỉ số nào ở kỳ ${formatPeriod(year, month)}. Hãy ghi chỉ số ở mục 2 trước.`}
+                  : userRole === 'Customer'
+                    ? `Chưa có hóa đơn tiền điện nào thuộc hộ của bạn ở kỳ ${formatPeriod(year, month)}.`
+                    : `Chưa có bản ghi chỉ số nào ở kỳ ${formatPeriod(year, month)}. Hãy ghi chỉ số ở mục 2 trước.`}
               </div>
             ) : (
               items.map((row) => {
