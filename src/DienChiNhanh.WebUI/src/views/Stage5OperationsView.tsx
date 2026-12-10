@@ -781,8 +781,22 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
 
           {activeQr && (
             <div className="p-3 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/40 flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
-              <div>
-                <strong>VietQR động – {activeQr.invoiceNumber}</strong>: Số tiền <strong className="font-mono">{formatVnd(activeQr.amountVnd)}</strong> · Mã tham chiếu <code>{activeQr.bankReferenceCode}</code>
+              <div className="flex items-center gap-3">
+                {activeQr.qrImageUrl && (
+                  <img
+                    src={activeQr.qrImageUrl}
+                    alt="VietQR TPBank"
+                    className="w-20 h-20 rounded-lg bg-white p-1 border border-[var(--border)] object-contain shrink-0"
+                  />
+                )}
+                <div className="space-y-0.5">
+                  <div>
+                    <strong>VietQR động – {activeQr.invoiceNumber}</strong>: Số tiền <strong className="font-mono">{formatVnd(activeQr.amountVnd)}</strong> · Mã tham chiếu <code>{activeQr.bankReferenceCode}</code>
+                  </div>
+                  <div className="text-[11.5px] text-[var(--text-secondary)]">
+                    Ngân hàng: <strong>{activeQr.bankName || 'TPBank'}</strong> · STK: <code className="font-semibold">{activeQr.accountNumber || '10007032005'}</code> · Nội dung: <code>{activeQr.transferContent}</code>
+                  </div>
+                </div>
               </div>
               <div className="flex gap-2">
                 <button

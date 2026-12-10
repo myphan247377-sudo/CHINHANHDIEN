@@ -564,16 +564,24 @@ internal static class PortalHtml
       }
 
       const matrix = document.getElementById('qrMatrix');
-      const seed = qr.qrPayload || qr.bankReferenceCode;
-      let cells = '';
-      for (let i = 0; i < 64; i++) {
-        const ch = seed.charCodeAt(i % seed.length) + i;
-        const on = (ch % 2 === 0) || (i < 10 && i % 2 === 0);
-        cells += `<div class="qr-cell ${on ? 'on' : ''}"></div>`;
+      if (qr.qrImageUrl) {
+        matrix.style.display = 'block';
+        matrix.style.width = 'auto';
+        matrix.style.padding = '0';
+        matrix.innerHTML = `<img src="${qr.qrImageUrl}" alt="VietQR TPBank" style="width:190px;height:auto;border-radius:8px;background:#fff;padding:6px;border:1px solid #cbd5e1;" onerror="this.style.display='none'" />`;
+      } else {
+        const seed = qr.qrPayload || qr.bankReferenceCode;
+        let cells = '';
+        for (let i = 0; i < 64; i++) {
+          const ch = seed.charCodeAt(i % seed.length) + i;
+          const on = (ch % 2 === 0) || (i < 10 && i % 2 === 0);
+          cells += `<div class="qr-cell ${on ? 'on' : ''}"></div>`;
+        }
+        matrix.innerHTML = cells;
       }
-      matrix.innerHTML = cells;
 
       document.getElementById('qrDetails').innerHTML = `
+        <div><strong>Ngân hàng:</strong> ${qr.bankName || 'TPBank'} · <strong>STK:</strong> <code>${qr.accountNumber || '10007032005'}</code></div>
         <div><strong>Số hóa đơn:</strong> ${qr.invoiceNumber} · <strong>Số tiền:</strong> <span style="color:var(--evn-red); font-weight:800;">${fmt(qr.amountVnd)}</span></div>
         <div><strong>Mã tham chiếu giao dịch:</strong> <code>${qr.bankReferenceCode}</code></div>
         <div><strong>Nội dung chuyển khoản:</strong> <code>${qr.transferContent}</code></div>

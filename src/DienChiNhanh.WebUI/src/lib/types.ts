@@ -6,8 +6,7 @@ export type TabKey =
   | 'invoices'
   | 'operations'
   | 'reports'
-  | 'admin'
-  | 'ai';
+  | 'admin';
 
 export type ThemeMode = 'cosmic' | 'dark' | 'light';
 
@@ -291,6 +290,11 @@ export interface InvoiceDetailDto {
   customerTypeSnapshot: CustomerType;
   paymentMethod: PaymentMethod | null;
   paymentNote: string | null;
+  invoiceSeries?: string;
+  taxAuthorityCode?: string | null;
+  dueDate?: string | null;
+  invoiceStatus?: string | null;
+  signedAt?: string | null;
 }
 
 export interface PaymentResultDto {
@@ -446,25 +450,6 @@ export interface InvoiceFocusNav {
   readingId: number;
 }
 
-export interface AiInsightTableRow {
-  col1: string;
-  col2: string;
-  col3: string;
-  col4: string;
-}
-
-export interface AiQueryResponse {
-  answer: string;
-  engineMode: string;
-  detectedIntent: string;
-  year: number;
-  month: number;
-  tableHeaders: string[];
-  rows: AiInsightTableRow[];
-  suggestedFollowUps: string[];
-  warning?: string | null;
-}
-
 export interface MeterOcrResult {
   detectedIndex: number | null;
   confidence: number;
@@ -482,15 +467,6 @@ export interface PickAndOcrResponse {
   result?: MeterOcrResult;
 }
 
-export type AiProvider = 'Gemini' | 'OpenAICompatible';
-
-export type AiProtocol =
-  | 'Auto'
-  | 'OpenAiChat'
-  | 'OpenAiResponses'
-  | 'AnthropicMessages'
-  | 'GeminiNative';
-
 export interface DeleteMeterResultDto {
   meterId: number;
   customerId: number;
@@ -498,44 +474,6 @@ export interface DeleteMeterResultDto {
   meterSerialNumber: string;
   customerAlsoDeleted: boolean;
   message: string;
-}
-
-export interface AiProviderProfileViewDto {
-  apiBaseUrl: string;
-  hasApiKey: boolean;
-  maskedApiKey: string;
-  model: string;
-  apiProtocol: AiProtocol;
-}
-
-export interface AiSettingsDto {
-  provider: AiProvider;
-  apiBaseUrl: string;
-  hasApiKey: boolean;
-  maskedApiKey: string;
-  model: string;
-  apiProtocol: AiProtocol;
-  configPath: string;
-  geminiProfile: AiProviderProfileViewDto;
-  openAiProfile: AiProviderProfileViewDto;
-}
-
-export interface AiModelsResponse {
-  provider: AiProvider;
-  endpointUsed: string;
-  models: string[];
-  recommendedModel?: string | null;
-}
-
-export interface AiConnectionTestResponse {
-  ok: boolean;
-  provider: AiProvider;
-  endpointUsed: string;
-  protocolUsed: string;
-  modelUsed: string;
-  latencyMs: number;
-  replyPreview?: string | null;
-  error?: string | null;
 }
 
 export interface AppVersionCheckResult {
@@ -722,6 +660,10 @@ export interface CreateVietQrResponse {
   bankReferenceCode: string;
   transferContent: string;
   qrPayload: string;
+  bankId?: string;
+  bankName?: string;
+  accountNumber?: string;
+  qrImageUrl?: string;
 }
 
 export interface WebhookProcessResult {

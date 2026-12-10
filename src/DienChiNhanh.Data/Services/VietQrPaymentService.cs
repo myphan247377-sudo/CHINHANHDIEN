@@ -12,6 +12,10 @@ namespace DienChiNhanh.Data.Services;
 public sealed class VietQrPaymentService
 {
     public const string DefaultWebhookSecret = "DienChiNhanh-VietQR-HMAC-Secret-2026!";
+    public const string BankId = "TPB";
+    public const string BankBin = "970423";
+    public const string BankName = "TPBank";
+    public const string AccountNumber = "10007032005";
 
     private readonly IDbContextFactory<AppDbContext> _contextFactory;
 
@@ -22,14 +26,30 @@ public sealed class VietQrPaymentService
 
     public async Task<CreateVietQrResponse> CreateDynamicQrAsync(
         int invoiceId,
+        int? onlyCustomerId = null,
         CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var invoice = await db.Invoices
             .AsNoTracking()
+            .Include(i => i.Meter)
             .Include(i => i.Payment)
             .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken)
             ?? throw new DomainValidationException("Không tìm thấy hóa đơn để tạo mã VietQR.");
+
+        if (onlyCustomerId.HasValue && invoice.Meter.CustomerId != onlyCustomerId.Value)
+        {
+            throw new DomainValidationException(
+                "Bạn chỉ có quyền thanh toán hóa đơn thuộc hộ khách hàng của mình.",
+                "CustomerId");
+        }
+
+        if (invoice.InvoiceStatus == InvoiceStatus.Draft || invoice.InvoiceStatus == InvoiceStatus.Adjusted)
+        {
+            throw new DomainValidationException(
+                $"Hóa đơn {invoice.InvoiceNumber} chưa phát hành chính thức hoặc đã điều chỉnh, không thể thanh toán.",
+                "InvoiceStatus");
+        }
 
         if (invoice.Payment is not null || invoice.InvoiceStatus == InvoiceStatus.Paid)
         {
@@ -38,7 +58,8 @@ public sealed class VietQrPaymentService
 
         var refCode = $"VQR{invoice.Id:D6}{DateTime.UtcNow:yyyyMMddHHmmss}";
         var transferContent = $"TTDIEN {invoice.InvoiceNumber} {invoice.CustomerCodeSnapshot}";
-        var qrPayload = $"VIETQR|190020260001|AMOUNT={invoice.TotalVnd}|REF={refCode}|INFO={transferContent}";
+        var qrImageUrl = $"https://img.vietqr.io/image/{BankId}-{AccountNumber}-compact2.png?amount={invoice.TotalVnd}&addInfo={Uri.EscapeDataString(transferContent)}";
+        var qrPayload = $"VIETQR|{BankId}|{BankBin}|{AccountNumber}|AMOUNT={invoice.TotalVnd}|REF={refCode}|INFO={transferContent}";
 
         return new CreateVietQrResponse(
             InvoiceId: invoice.Id,
@@ -47,7 +68,11 @@ public sealed class VietQrPaymentService
             AmountVnd: invoice.TotalVnd,
             BankReferenceCode: refCode,
             TransferContent: transferContent,
-            QrPayload: qrPayload);
+            QrPayload: qrPayload,
+            BankId: BankId,
+            BankName: BankName,
+            AccountNumber: AccountNumber,
+            QrImageUrl: qrImageUrl);
     }
 
     public async Task<WebhookProcessResult> ProcessBankWebhookAsync(

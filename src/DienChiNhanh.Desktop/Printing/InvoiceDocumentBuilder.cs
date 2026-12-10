@@ -38,7 +38,7 @@ public static class InvoiceDocumentBuilder
             TextAlignment = TextAlignment.Center,
             Margin = new Thickness(0, 0, 0, 14)
         };
-        header.Inlines.Add(new Run("CHI NHÁNH ĐIỆN LỰC – ELECTRICITY BILL PROMAX\n")
+        header.Inlines.Add(new Run("ELECTRICITY BILL PROMAX\n")
         {
             FontSize = 14,
             FontWeight = FontWeights.Bold,
@@ -198,7 +198,7 @@ public static class InvoiceDocumentBuilder
         };
         signBorder.Child = new TextBlock
         {
-            Text = $"✔ Signature Valid – Được ký số bởi: CHI NHÁNH ĐIỆN LỰC PROMAX (HSM SHA-256 Sandbox) · Ngày ký: {CurrencyFormatter.FormatDateTime(signedTimestamp)}",
+            Text = $"✔ Signature Valid – Được ký số bởi: ELECTRICITY BILL PROMAX (HSM SHA-256) · Ngày ký: {CurrencyFormatter.FormatDateTime(signedTimestamp)}",
             FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(Color.FromRgb(15, 118, 110)),
@@ -207,7 +207,7 @@ public static class InvoiceDocumentBuilder
         doc.Blocks.Add(new BlockUIContainer(signBorder));
 
         doc.Blocks.Add(new Paragraph(new Run(
-            "Ghi chú: Bản thể hiện hóa đơn điện tử theo Nghị định 123/2020/NĐ-CP & Quyết định 2892/QĐ-BCT (mô phỏng nội bộ)."))
+            "Ghi chú: Bản thể hiện hóa đơn điện tử theo Nghị định 123/2020/NĐ-CP & Quyết định 2892/QĐ-BCT."))
         {
             FontStyle = FontStyles.Italic,
             FontSize = 11,
@@ -238,7 +238,7 @@ public static class InvoiceDocumentBuilder
             Width = 96,
             Height = 96,
             Stretch = Stretch.Uniform,
-            Source = CreateVectorQrMatrix($"{invoice.InvoiceNumber}|{invoice.CustomerCodeSnapshot}|{invoice.TotalVnd}")
+            Source = CreateVectorQrMatrix($"VIETQR|TPB|970423|10007032005|{invoice.TotalVnd}|{invoice.InvoiceNumber}|{invoice.CustomerCodeSnapshot}")
         };
 
         var qrFrame = new Border
@@ -260,7 +260,7 @@ public static class InvoiceDocumentBuilder
         };
         infoStack.Children.Add(new TextBlock
         {
-            Text = "THÔNG TIN THANH TOÁN CHUYỂN KHOẢN (VIETQR MINH HỌA)",
+            Text = "THÔNG TIN THANH TOÁN CHUYỂN KHOẢN VIETQR",
             FontWeight = FontWeights.Bold,
             FontSize = 12,
             Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216)),
@@ -268,25 +268,20 @@ public static class InvoiceDocumentBuilder
         });
         infoStack.Children.Add(new TextBlock
         {
-            Text = "Ngân hàng: Ngân hàng Mô phỏng Đồ án (VietQR)  ·  STK: 1900 2026 0001",
-            FontSize = 12
-        });
-        infoStack.Children.Add(new TextBlock
-        {
-            Text = "Chủ tài khoản: CHI NHÁNH ĐIỆN LỰC ĐỒ ÁN",
+            Text = "Ngân hàng: TPBank (Ngân hàng TMCP Tiên Phong)  ·  STK: 10007032005",
             FontSize = 12,
-            Margin = new Thickness(0, 2, 0, 0)
+            FontWeight = FontWeights.SemiBold
         });
         infoStack.Children.Add(new TextBlock
         {
             Text = $"Số tiền: {CurrencyFormatter.FormatVnd(invoice.TotalVnd)}  ·  Nội dung CK: TTDIEN {invoice.InvoiceNumber} {invoice.CustomerCodeSnapshot}",
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 2, 0, 0)
+            Margin = new Thickness(0, 3, 0, 0)
         });
         infoStack.Children.Add(new TextBlock
         {
-            Text = "(Mã QR minh họa phục vụ đồ án, không phát sinh giao dịch tài chính thật)",
+            Text = "(Quét mã VietQR trên phần mềm hoặc chuyển khoản đúng số tiền và nội dung để đối soát tự động)",
             FontSize = 10.5,
             FontStyle = FontStyles.Italic,
             Foreground = Brushes.DimGray,

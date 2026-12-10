@@ -5,7 +5,6 @@ import {
   User,
   LogIn,
   Loader2,
-  Database,
   AlertCircle,
   ShieldCheck,
   Sparkles,
@@ -16,7 +15,6 @@ import { AppInfoDto, ToastItem, UserDto } from '../lib/types';
 interface LoginViewProps {
   appInfo: AppInfoDto | null;
   onLoginSuccess: (user: UserDto) => void;
-  onOpenDbSettings: () => void;
   onOpenThemeSettings?: () => void;
   onToast: (toast: Omit<ToastItem, 'id'>) => void;
 }
@@ -33,7 +31,6 @@ const DEMO_ACCOUNTS = [
 export const LoginView: React.FC<LoginViewProps> = ({
   appInfo,
   onLoginSuccess,
-  onOpenDbSettings,
   onOpenThemeSettings,
   onToast,
 }) => {
@@ -96,7 +93,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
           <div className="min-w-0">
             <h1 className="text-[16px] font-bold text-[var(--text-primary)] tracking-tight">
-              Đăng nhập hệ thống chi nhánh
+              Đăng nhập Electricity bill ProMax
             </h1>
             <p className="text-[12px] text-[var(--text-muted)]">
               Phân quyền theo vai trò &amp; ghi nhận nhật ký thao tác
@@ -155,14 +152,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
             ) : (
               <LogIn className="w-4 h-4" />
             )}
-            Đăng nhập vào chi nhánh
+            Đăng nhập Electricity bill ProMax
           </button>
 
           {/* Quick-fill demo roles */}
           <div className="pt-3 border-t border-[var(--border)] space-y-2">
             <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
               <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-              Điền nhanh tài khoản mẫu (Demo đồ án)
+              Điền nhanh tài khoản mẫu
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               {DEMO_ACCOUNTS.map((acc) => (
@@ -195,13 +192,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="px-6 py-3 bg-[var(--bg-elevated)] border-t border-[var(--border)] flex items-center justify-between text-[11.5px] text-[var(--text-muted)]">
           <span className="truncate">
             {appInfo
-              ? appInfo.connectionMode === 'ApiServer'
-                ? appInfo.connected
-                  ? 'API Server · Đã sẵn sàng'
-                  : 'API Server · Chưa kết nối'
-                : appInfo.connected
-                  ? 'CSDL SQL · Đã sẵn sàng'
-                  : 'CSDL SQL · Chưa kết nối'
+              ? appInfo.connected
+                ? 'Hệ thống · Đã sẵn sàng'
+                : 'Hệ thống · Chưa kết nối'
               : 'Đang kiểm tra kết nối...'}
           </span>
           <div className="flex items-center gap-3 shrink-0 ml-2">
@@ -214,13 +207,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <Sparkles className="w-3 h-3" /> Đổi nền
               </button>
             )}
-            <button
-              type="button"
-              onClick={onOpenDbSettings}
-              className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline cursor-pointer"
-            >
-              <Database className="w-3 h-3" /> Đổi kết nối
-            </button>
           </div>
         </div>
       </div>

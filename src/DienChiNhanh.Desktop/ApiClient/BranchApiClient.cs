@@ -226,15 +226,6 @@ public sealed class BranchApiClient : IDisposable, IAsyncDisposable
             HttpMethod.Get,
             $"/api/reports/period?year={year}&month={month}&filter={filter}");
 
-    public Task<AiQueryResponse> AskAiAsync(AiQueryRequest req) =>
-        SendJsonAsync<AiQueryResponse>(HttpMethod.Post, "/api/ai/ask", req);
-
-    public Task<AiModelsResponse> FetchAiModelsAsync(AiModelsRequest req) =>
-        SendJsonAsync<AiModelsResponse>(HttpMethod.Post, "/api/ai/models", req);
-
-    public Task<AiConnectionTestResponse> TestAiConnectionAsync(AiConnectionTestRequest req) =>
-        SendJsonAsync<AiConnectionTestResponse>(HttpMethod.Post, "/api/ai/test", req);
-
     public Task<MeterOcrResult> OcrMeterAsync(MeterOcrRequest req) =>
         SendJsonAsync<MeterOcrResult>(HttpMethod.Post, "/api/ai/ocr-meter", req);
 

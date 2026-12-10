@@ -55,7 +55,6 @@ public partial class App : Application
         services.AddSingleton<DashboardService>();
         services.AddSingleton<AuthService>();
         services.AddSingleton<AuditService>();
-        services.AddSingleton<AiAssistantService>();
         services.AddSingleton<MeterOcrService>();
         services.AddSingleton<ContractService>();
         services.AddSingleton<InspectionService>();
@@ -82,7 +81,7 @@ public partial class App : Application
             LogUnhandledError(ex);
             MessageBox.Show(
                 $"Không thể mở cửa sổ chính ứng dụng:\n{ex.Message}",
-                "Lỗi khởi động – Điện Chi Nhánh",
+                "Lỗi khởi động – Electricity bill ProMax",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             Shutdown(-1);

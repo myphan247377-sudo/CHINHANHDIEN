@@ -33,7 +33,6 @@ builder.Services.AddSingleton<ReportService>();
 builder.Services.AddSingleton<DashboardService>();
 builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<AuditService>();
-builder.Services.AddSingleton<AiAssistantService>();
 builder.Services.AddSingleton<MeterOcrService>();
 builder.Services.AddSingleton<ContractService>();
 builder.Services.AddSingleton<InspectionService>();
@@ -189,7 +188,7 @@ api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFacto
     return Results.Ok(new
     {
         ok = true,
-        version = "5.0.4",
+        version = "5.0.5",
         server = settings.Server,
         database = settings.Database,
         dbConnected,
@@ -701,21 +700,6 @@ api.MapGet("/reports/period", [Authorize] (
     ReportService reportService) =>
     reportService.GetPeriodReportAsync(year, month, filter ?? PeriodReportFilter.All));
 
-api.MapPost("/ai/ask", [Authorize] (
-    AiQueryRequest req,
-    AiAssistantService aiService) =>
-    aiService.AskAsync(req));
-
-api.MapPost("/ai/models", [Authorize] (
-    AiModelsRequest req,
-    AiAssistantService aiService) =>
-    aiService.FetchAvailableModelsAsync(req));
-
-api.MapPost("/ai/test", [Authorize] (
-    AiConnectionTestRequest req,
-    AiAssistantService aiService) =>
-    aiService.TestConnectionAsync(req));
-
 api.MapPost("/ai/ocr-meter", [Authorize(Policy = "MeterOps")] (
     MeterOcrRequest req,
     MeterOcrService ocrService) =>
@@ -1083,8 +1067,19 @@ v1.MapPost("/invoices/{id:int}/adjust", [Authorize(Policy = "BillingOps")] async
 
 v1.MapPost("/payments/create-qr", [Authorize] async (
     CreateQrApiRequest req,
+    HttpContext ctx,
     VietQrPaymentService vietQrPaymentService) =>
-    Results.Ok(await vietQrPaymentService.CreateDynamicQrAsync(req.InvoiceId)));
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    int? onlyCustomerId = null;
+    if (actor.Role == UserRole.Customer)
+    {
+        onlyCustomerId = JwtTokenService.ExtractCustomerId(ctx.User)
+            ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+    }
+
+    return Results.Ok(await vietQrPaymentService.CreateDynamicQrAsync(req.InvoiceId, onlyCustomerId));
+});
 
 v1.MapPost("/payments/webhook", [AllowAnonymous] async (
     BankWebhookRequest req,
@@ -1300,12 +1295,24 @@ v1.MapPost("/portal/create-qr", [AllowAnonymous] async (
 
 v1.MapPost("/portal/simulate-vietqr-pay", [AllowAnonymous] async (
     CreateQrApiRequest req,
+    HttpContext ctx,
     IConfiguration configuration,
     VietQrPaymentService vietQrPaymentService,
     AuditService auditService,
     IBranchRealtimeNotifier notifier) =>
 {
-    var qr = await vietQrPaymentService.CreateDynamicQrAsync(req.InvoiceId);
+    int? onlyCustomerId = null;
+    if (ctx.User.Identity?.IsAuthenticated == true)
+    {
+        var actor = JwtTokenService.ExtractActor(ctx.User);
+        if (actor.Role == UserRole.Customer)
+        {
+            onlyCustomerId = JwtTokenService.ExtractCustomerId(ctx.User)
+                ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+        }
+    }
+
+    var qr = await vietQrPaymentService.CreateDynamicQrAsync(req.InvoiceId, onlyCustomerId);
     var secret = configuration["Payment:WebhookSecret"] ?? "DienChiNhanh-VietQR-HMAC-Secret-2026!";
     var payload = $"{qr.BankReferenceCode}|{qr.InvoiceId}|{qr.AmountVnd}";
     var signature = HmacHelper.ComputeSha256Hex(payload, secret);

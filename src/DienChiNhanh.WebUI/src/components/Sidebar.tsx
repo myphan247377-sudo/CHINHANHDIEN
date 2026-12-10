@@ -102,15 +102,6 @@ export const NAV_ITEMS: NavItemConfig[] = [
     allowedRoles: ['Admin'],
     icon: ShieldCheck,
   },
-  {
-    key: 'ai',
-    step: '08',
-    label: 'Trợ lý AI Insights',
-    shortLabel: 'Trợ lý AI',
-    description: 'Hỏi đáp tiếng Việt tự nhiên & phân tích công nợ',
-    allowedRoles: ['Admin', 'BranchDirector', 'MeterReader', 'BillingClerk', 'Cashier'],
-    icon: Sparkles,
-  },
 ];
 
 interface SidebarProps {
@@ -141,6 +132,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onLogout,
 }) => {
   const hasUpdate = Boolean(updateInfo?.hasUpdate);
+  const isAdmin = currentUser?.role === 'Admin';
   const isConnected = appInfo?.connected ?? true;
   const isInitializing = appInfo?.initializing ?? false;
   const isApiMode = appInfo?.connectionMode === 'ApiServer';
@@ -298,25 +290,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping absolute top-1.5 right-2.5" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={onOpenDbSettings}
-              title={`Cấu hình SQL Server (${serverLabel})`}
-              className="w-full h-9 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer relative"
-            >
-              <Database className="w-4 h-4" />
-              <span
-                className={`w-2 h-2 rounded-full absolute top-1.5 right-2.5 ${
-                  isInitializing
-                    ? 'bg-amber-400 animate-pulse'
-                    : isConnected
-                      ? 'bg-emerald-500'
-                      : 'bg-rose-500'
-                }`}
-              />
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenDbSettings}
+                title={`Cấu hình SQL Server (${serverLabel})`}
+                className="w-full h-9 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer relative"
+              >
+                <Database className="w-4 h-4" />
+                <span
+                  className={`w-2 h-2 rounded-full absolute top-1.5 right-2.5 ${
+                    isInitializing
+                      ? 'bg-amber-400 animate-pulse'
+                      : isConnected
+                        ? 'bg-emerald-500'
+                        : 'bg-rose-500'
+                  }`}
+                />
+              </button>
+            )}
           </div>
-        ) : (
+        ) : isAdmin ? (
           <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] p-2.5 space-y-2">
             <div className="flex items-center justify-between gap-1.5">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -361,7 +355,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 {hasUpdate && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
                 <DownloadCloud className="w-3 h-3" />
-                {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '4.2.0'}`}
+                {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.5'}`}
               </button>
             </div>
             <p className="text-[11px] font-mono text-[var(--text-muted)] truncate" title={serverLabel}>
@@ -374,6 +368,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <Settings2 className="w-3.5 h-3.5" />
               {isApiMode ? 'Cấu hình kết nối API' : 'Cấu hình kết nối'}
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span className="text-[11px] text-[var(--text-muted)]">Phiên bản</span>
+            <button
+              type="button"
+              onClick={onOpenUpdateModal}
+              title={
+                hasUpdate
+                  ? `Có bản mới v${updateInfo?.latestVersion} — bấm để cập nhật`
+                  : 'Kiểm tra phiên bản mới trên GitHub Releases'
+              }
+              className={`text-[10.5px] font-mono px-1.5 py-0.5 rounded border inline-flex items-center gap-1 cursor-pointer shrink-0 ${
+                hasUpdate
+                  ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-400/50 font-semibold'
+                  : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--accent-text)] border-[var(--border)]'
+              }`}
+            >
+              {hasUpdate && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+              <DownloadCloud className="w-3 h-3" />
+              {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.5'}`}
             </button>
           </div>
         )}

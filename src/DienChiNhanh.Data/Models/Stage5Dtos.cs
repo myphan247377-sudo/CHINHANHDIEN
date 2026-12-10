@@ -197,7 +197,11 @@ public sealed record CreateVietQrResponse(
     long AmountVnd,
     string BankReferenceCode,
     string TransferContent,
-    string QrPayload);
+    string QrPayload,
+    string BankId = "TPB",
+    string BankName = "TPBank",
+    string AccountNumber = "10007032005",
+    string QrImageUrl = "");
 
 public sealed record BankWebhookRequest(
     string BankReferenceCode,

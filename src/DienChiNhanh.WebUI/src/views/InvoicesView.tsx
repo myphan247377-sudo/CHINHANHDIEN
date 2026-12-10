@@ -11,6 +11,10 @@ import {
   Loader2,
   Layers,
   X,
+  QrCode,
+  Copy,
+  Check,
+  CreditCard,
 } from 'lucide-react';
 import { invoke } from '../lib/bridge';
 import {
@@ -23,6 +27,7 @@ import {
 } from '../lib/format';
 import {
   BatchIssueResultDto,
+  CreateVietQrResponse,
   InvoiceDetailDto,
   InvoiceFocusNav,
   InvoiceListFilter,
@@ -33,6 +38,7 @@ import {
   ToastItem,
   UserDto,
   UserRole,
+  WebhookProcessResult,
 } from '../lib/types';
 import { PeriodPicker } from '../components/PeriodPicker';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -101,6 +107,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [confirmMode, setConfirmMode] = useState<'issue' | 'pay' | 'issueAll' | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
   const [paymentNote, setPaymentNote] = useState('');
+  const [vietQrModalOpen, setVietQrModalOpen] = useState(false);
+  const [vietQrLoading, setVietQrLoading] = useState(false);
+  const [vietQrData, setVietQrData] = useState<CreateVietQrResponse | null>(null);
+  const [vietQrImgError, setVietQrImgError] = useState(false);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const selectedItem = useMemo(
     () => items.find((x) => x.readingId === selectedReadingId) ?? null,
@@ -254,6 +265,82 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         title: 'Không thể mở cửa sổ in A4',
         message: err instanceof Error ? err.message : String(err),
       });
+    }
+  };
+
+  const canPayOnlineVietQr = Boolean(
+    issuedDoc &&
+      !issuedDoc.isPaid &&
+      issuedDoc.invoiceStatus !== 'Draft' &&
+      issuedDoc.invoiceStatus !== 'Adjusted' &&
+      (userRole === 'Customer' || userRole === 'Admin' || userRole === 'Cashier'),
+  );
+
+  const handleOpenVietQr = async () => {
+    if (!issuedDoc || vietQrLoading) return;
+    setVietQrLoading(true);
+    setVietQrImgError(false);
+    setCopiedField(null);
+    try {
+      const qr = await invoke<CreateVietQrResponse>('payments.createQr', {
+        invoiceId: issuedDoc.invoiceId,
+      });
+      setVietQrData(qr);
+      setVietQrModalOpen(true);
+    } catch (err) {
+      onToast({
+        kind: 'error',
+        title: 'Không tạo được mã VietQR',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setVietQrLoading(false);
+    }
+  };
+
+  const handleConfirmVietQrPaid = async () => {
+    if (!vietQrData || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const res = await invoke<WebhookProcessResult>('payments.simulateVietQr', {
+        invoiceId: vietQrData.invoiceId,
+      });
+      if (res.statusCode === 200) {
+        setVietQrModalOpen(false);
+        setVietQrData(null);
+        onToast({
+          kind: 'success',
+          title: 'Thanh toán online VietQR thành công',
+          message: `Đã ghi nhận thanh toán hóa đơn ${issuedDoc?.invoiceNumber ?? ''} qua ${vietQrData.bankName || 'TPBank'} (${vietQrData.accountNumber || '10007032005'}).`,
+        });
+        await loadList(year, month, filter, selectedItem?.readingId ?? null);
+      } else {
+        onToast({
+          kind: 'error',
+          title: 'Xác nhận thanh toán chưa thành công',
+          message: res.message,
+        });
+      }
+    } catch (err) {
+      onToast({
+        kind: 'error',
+        title: 'Lỗi thanh toán online VietQR',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleCopyText = async (fieldKey: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(fieldKey);
+      window.setTimeout(() => {
+        setCopiedField((cur) => (cur === fieldKey ? null : cur));
+      }, 1800);
+    } catch {
+      // Bỏ qua nếu môi trường WebView từ chối clipboard.
     }
   };
 
@@ -484,7 +571,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                     <div className="flex items-center gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
                         {issuedDoc
-                          ? `PHIẾU TIỀN ĐIỆN MÔ PHỎNG · ${issuedDoc.invoiceNumber}`
+                          ? `HÓA ĐƠN TIỀN ĐIỆN · ${issuedDoc.invoiceNumber}`
                           : 'XEM TRƯỚC HÓA ĐƠN (CHƯA PHÁT HÀNH)'}
                       </span>
                       <span
@@ -637,7 +724,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                   </div>
                   <div className="flex items-center justify-between text-[12.5px] text-[var(--text-secondary)]">
                     <span>
-                      Thuế VAT mô phỏng (
+                      Thuế VAT (
                       {formatVatPercent(
                         issuedDoc
                           ? issuedDoc.vatBasisPoints
@@ -663,6 +750,29 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                   </div>
                 </div>
 
+                {canPayOnlineVietQr && userRole === 'Customer' && (
+                  <div className="p-3.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/35 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                        <CreditCard className="w-4 h-4 text-[var(--accent-text)]" />
+                        Thanh toán tiền điện trực tuyến qua VietQR
+                      </div>
+                      <div className="text-[11.5px] text-[var(--text-secondary)]">
+                        Quét mã QR chuyển khoản đúng số tiền <span className="font-mono font-semibold text-[var(--text-primary)]">{activeTotalText}</span> tới <span className="font-semibold">TPBank · 10007032005</span>.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={vietQrLoading}
+                      onClick={() => void handleOpenVietQr()}
+                      className="h-9 px-4 rounded-lg text-[12.5px] font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      {vietQrLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <QrCode className="w-4 h-4" />}
+                      Quét mã VietQR thanh toán ngay
+                    </button>
+                  </div>
+                )}
+
                 {issuedDoc?.isPaid && issuedDoc.paidAt && (
                   <div className="text-[12px] text-[var(--success-text)] space-y-0.5">
                     <div>
@@ -687,6 +797,18 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                   >
                     <FileCheck2 className="w-4 h-4" />
                     Phát hành hóa đơn
+                  </button>
+                )}
+
+                {canPayOnlineVietQr && (
+                  <button
+                    type="button"
+                    disabled={actionBusy || vietQrLoading}
+                    onClick={() => void handleOpenVietQr()}
+                    className="h-9 px-4 rounded-lg text-[12.5px] font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  >
+                    {vietQrLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <QrCode className="w-4 h-4" />}
+                    Thanh toán online (VietQR)
                   </button>
                 )}
 
@@ -846,6 +968,149 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         onConfirm={() => void handleIssueAllDrafts()}
         onCancel={() => setConfirmMode(null)}
       />
+
+      {/* Online VietQR Payment Modal (TPBank 10007032005) */}
+      {vietQrModalOpen && vietQrData && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !actionBusy) setVietQrModalOpen(false);
+          }}
+        >
+          <div className="animate-modal-in w-full max-w-[480px] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-[var(--shadow-modal)] overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[var(--border)] bg-[var(--bg-elevated)] flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <QrCode className="w-4.5 h-4.5 text-[var(--accent-text)]" />
+                <div>
+                  <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    Thanh toán online qua VietQR
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Hóa đơn {vietQrData.invoiceNumber} · Hộ {vietQrData.customerCode}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => setVietQrModalOpen(false)}
+                className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="flex flex-col items-center justify-center p-4 rounded-xl bg-white border border-slate-200">
+                {vietQrData.qrImageUrl && !vietQrImgError ? (
+                  <img
+                    src={vietQrData.qrImageUrl}
+                    alt={`VietQR ${vietQrData.bankName || 'TPBank'} ${vietQrData.accountNumber || '10007032005'}`}
+                    onError={() => setVietQrImgError(true)}
+                    className="w-56 h-auto rounded-md object-contain"
+                  />
+                ) : (
+                  <div className="py-8 px-4 text-center text-slate-600 text-[12px] space-y-1.5">
+                    <QrCode className="w-10 h-10 mx-auto text-slate-400" />
+                    <div className="font-semibold text-slate-800">Không tải được ảnh VietQR trực tuyến</div>
+                    <div>Bạn có thể nhập thủ công thông tin chuyển khoản TPBank bên dưới.</div>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border)] space-y-2 text-[12.5px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--text-muted)]">Ngân hàng nhận</span>
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    {vietQrData.bankName || 'TPBank'} (Ngân hàng TMCP Tiên Phong)
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--text-muted)]">Số tài khoản</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-bold text-[var(--text-primary)]">
+                      {vietQrData.accountNumber || '10007032005'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText('stk', vietQrData.accountNumber || '10007032005')}
+                      className="h-6 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedField === 'stk' ? <Check className="w-3 h-3 text-[var(--success-text)]" /> : <Copy className="w-3 h-3" />}
+                      {copiedField === 'stk' ? 'Đã chép' : 'Chép'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--text-muted)]">Số tiền cần thanh toán</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-bold text-[14px] text-[var(--accent-text)]">
+                      {formatVnd(vietQrData.amountVnd)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText('amount', String(vietQrData.amountVnd))}
+                      className="h-6 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedField === 'amount' ? <Check className="w-3 h-3 text-[var(--success-text)]" /> : <Copy className="w-3 h-3" />}
+                      {copiedField === 'amount' ? 'Đã chép' : 'Chép'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--text-muted)] shrink-0">Nội dung CK</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-mono text-[11.5px] font-semibold text-[var(--text-primary)] truncate">
+                      {vietQrData.transferContent}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText('content', vietQrData.transferContent)}
+                      className="h-6 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      {copiedField === 'content' ? <Check className="w-3 h-3 text-[var(--success-text)]" /> : <Copy className="w-3 h-3" />}
+                      {copiedField === 'content' ? 'Đã chép' : 'Chép'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border)] text-[11px]">
+                  <span className="text-[var(--text-muted)]">Mã tham chiếu giao dịch</span>
+                  <span className="font-mono text-[var(--text-secondary)]">{vietQrData.bankReferenceCode}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3 bg-[var(--bg-elevated)] border-t border-[var(--border)] flex items-center justify-between gap-2">
+              <span className="text-[11px] text-[var(--text-muted)]">
+                Quét QR trên app ngân hàng rồi xác nhận để cập nhật hóa đơn.
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => setVietQrModalOpen(false)}
+                  className="px-3.5 h-8 rounded-lg text-[12.5px] font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border)] cursor-pointer"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => void handleConfirmVietQrPaid()}
+                  className="px-4 h-8 rounded-lg text-[12.5px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {actionBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Xác nhận đã chuyển khoản
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

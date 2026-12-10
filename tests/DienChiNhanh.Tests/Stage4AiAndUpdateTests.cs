@@ -26,73 +26,6 @@ public sealed class Stage4AiAndUpdateTests
     };
 
     [Fact]
-    public async Task AiAssistantService_UnpaidDebtAndThreshold_ReturnsExactFilteredRows()
-    {
-        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
-        var customerService = new CustomerMeterService(scope.ContextFactory);
-        var readingService = new ReadingService(scope.ContextFactory);
-        var invoiceService = new InvoiceService(scope.ContextFactory);
-        var paymentService = new PaymentService(scope.ContextFactory);
-        var reportService = new ReportService(scope.ContextFactory);
-        var dashboardService = new DashboardService(scope.ContextFactory);
-
-        var kh1 = Assert.Single(await customerService.SearchAsync("PE01001289"));
-        var kh2 = Assert.Single(await customerService.SearchAsync("PE01001290"));
-
-        // PE01001289: 350 kWh -> 921.348 đ (chưa thu)
-        var r1 = await readingService.SaveDraftReadingAsync(kh1.MeterId, 2026, 11, kh1.InitialIndex + 350);
-        await invoiceService.IssueAsync(r1.Id);
-
-        // PE01001290: 20 kWh -> 41.062 đ (đã thu)
-        var r2 = await readingService.SaveDraftReadingAsync(kh2.MeterId, 2026, 11, kh2.InitialIndex + 20);
-        var inv2 = await invoiceService.IssueAsync(r2.Id);
-        await paymentService.RecordFullPaymentAsync(inv2.InvoiceId, paymentMethod: PaymentMethod.Cash);
-
-        var ai = new AiAssistantService(scope.ContextFactory, dashboardService, readingService, reportService);
-        var result = await ai.AskAsync(new AiQueryRequest(
-            Question: "Kỳ 11/2026 còn những hộ nào nợ trên 200.000 đ?",
-            DefaultYear: 2026,
-            DefaultMonth: 11));
-
-        Assert.Equal("Offline SQL", result.EngineMode);
-        Assert.Equal("UnpaidDebt", result.DetectedIntent);
-        var row = Assert.Single(result.Rows);
-        Assert.Equal("PE01001289", row.Col1);
-        Assert.Contains("921.348", row.Col4);
-    }
-
-    [Fact]
-    public async Task AiAssistantService_CompareTwoPeriods_ComputesGrowthSummary()
-    {
-        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
-        var customerService = new CustomerMeterService(scope.ContextFactory);
-        var readingService = new ReadingService(scope.ContextFactory);
-        var invoiceService = new InvoiceService(scope.ContextFactory);
-        var reportService = new ReportService(scope.ContextFactory);
-        var dashboardService = new DashboardService(scope.ContextFactory);
-
-        var kh1 = Assert.Single(await customerService.SearchAsync("PE01001289"));
-
-        var r1 = await readingService.SaveDraftReadingAsync(kh1.MeterId, 2026, 11, kh1.InitialIndex + 100);
-        await invoiceService.IssueAsync(r1.Id);
-
-        var r2 = await readingService.SaveDraftReadingAsync(kh1.MeterId, 2026, 12, r1.NewIndex + 150);
-        await invoiceService.IssueAsync(r2.Id);
-
-        var ai = new AiAssistantService(scope.ContextFactory, dashboardService, readingService, reportService);
-        var res = await ai.AskAsync(new AiQueryRequest(
-            Question: "So sánh sản lượng điện kỳ 12/2026 với tháng trước",
-            DefaultYear: 2026,
-            DefaultMonth: 12));
-
-        Assert.Equal("ComparePeriods", res.DetectedIntent);
-        Assert.Equal(2026, res.Year);
-        Assert.Equal(12, res.Month);
-        Assert.Contains("150", res.Answer);
-        Assert.Contains("+50", res.Answer);
-    }
-
-    [Fact]
     public async Task MeterOcrService_OfflineHeuristic_ExtractsDigitsAndFlagsAnomalies()
     {
         var ocr = new MeterOcrService();
@@ -159,7 +92,7 @@ public sealed class Stage4AiAndUpdateTests
     }
 
     [Fact]
-    public async Task Api_AiAskAndOcrEndpoints_AuthorizeAndReturnResults()
+    public async Task Api_OcrEndpoint_AuthorizesAndReturnsResults()
     {
         await using var scope = await SqlServerTestScope.CreateInitializedAsync();
         var dynamicFactory = (DynamicAppDbContextFactory)scope.ContextFactory;
@@ -180,15 +113,6 @@ public sealed class Stage4AiAndUpdateTests
         var loginPayload = await loginRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
         var token = loginPayload.GetProperty("token").GetString();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-        var askRes = await client.PostAsJsonAsync("/api/ai/ask", new AiQueryRequest(
-            Question: "Tổng quan tình hình chi nhánh kỳ 11/2026",
-            DefaultYear: 2026,
-            DefaultMonth: 11), JsonOptions);
-        Assert.Equal(HttpStatusCode.OK, askRes.StatusCode);
-        var aiReply = await askRes.Content.ReadFromJsonAsync<AiQueryResponse>(JsonOptions);
-        Assert.NotNull(aiReply);
-        Assert.Contains("11/2026", aiReply!.Answer);
 
         var ocrRes = await client.PostAsJsonAsync("/api/ai/ocr-meter", new MeterOcrRequest(
             ImageBase64: Convert.ToBase64String(Encoding.UTF8.GetBytes("meter-img")),
@@ -486,43 +410,6 @@ public sealed class Stage4AiAndUpdateTests
         Assert.Equal("Invalid API key", GeminiApiHelper.TryExtractRemoteError("""{"code":"INVALID_API_KEY","message":"Invalid API key"}"""));
         Assert.Equal("Free tier blocked", GeminiApiHelper.TryExtractRemoteError("""{"error":{"code":403,"message":"Free tier blocked"}}"""));
         Assert.Equal("Array wrapped error", GeminiApiHelper.TryExtractRemoteError("""[{"error":{"code":403,"message":"Array wrapped error"}}]"""));
-    }
-
-    [Fact]
-    public async Task Api_AiTestEndpoint_ReturnsDiagnosticWhenMissingKey()
-    {
-        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
-        var dynamicFactory = (DynamicAppDbContextFactory)scope.ContextFactory;
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureServices(services =>
-            {
-                services.RemoveAll<DynamicAppDbContextFactory>();
-                services.RemoveAll<IDbContextFactory<AppDbContext>>();
-                services.AddSingleton(dynamicFactory);
-                services.AddSingleton<IDbContextFactory<AppDbContext>>(dynamicFactory);
-            });
-        });
-
-        using var client = factory.CreateClient();
-        var loginRes = await client.PostAsJsonAsync("/api/auth/login", new { username = "ghidien", password = "123456" });
-        Assert.Equal(HttpStatusCode.OK, loginRes.StatusCode);
-        var loginPayload = await loginRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
-        var token = loginPayload.GetProperty("token").GetString();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-        var testRes = await client.PostAsJsonAsync("/api/ai/test", new AiConnectionTestRequest(
-            Provider: GeminiApiHelper.ProviderOpenAi,
-            ApiBaseUrl: "https://api.xingchiapi.com",
-            ApiKey: null,
-            Model: "gpt-4o-mini",
-            ApiProtocol: GeminiApiHelper.ProtocolAuto), JsonOptions);
-
-        Assert.Equal(HttpStatusCode.OK, testRes.StatusCode);
-        var testPayload = await testRes.Content.ReadFromJsonAsync<AiConnectionTestResponse>(JsonOptions);
-        Assert.NotNull(testPayload);
-        Assert.False(testPayload!.Ok);
-        Assert.Contains("API Key", testPayload.Error ?? string.Empty);
     }
 
     [Fact]

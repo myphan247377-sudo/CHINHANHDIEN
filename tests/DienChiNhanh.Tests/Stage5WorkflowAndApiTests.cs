@@ -596,29 +596,6 @@ public sealed class Stage5WorkflowAndApiTests
     }
 
     [Fact]
-    public async Task AiAssistant_TopConsumers_ReportsSpikeAnomalyCount()
-    {
-        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
-        var customerService = new DienChiNhanh.Data.Services.CustomerMeterService(scope.ContextFactory);
-        var readingService = new DienChiNhanh.Data.Services.ReadingService(scope.ContextFactory);
-        var invoiceService = new DienChiNhanh.Data.Services.InvoiceService(scope.ContextFactory);
-        var dashboardService = new DienChiNhanh.Data.Services.DashboardService(scope.ContextFactory);
-        var reportService = new DienChiNhanh.Data.Services.ReportService(scope.ContextFactory);
-        var aiService = new DienChiNhanh.Data.Services.AiAssistantService(
-            scope.ContextFactory, dashboardService, readingService, reportService);
-
-        var pe1289 = Assert.Single(await customerService.SearchAsync("PE01001289"));
-        var r11 = await readingService.SaveDraftReadingAsync(pe1289.MeterId, 2026, 11, pe1289.InitialIndex + 100);
-        await invoiceService.IssueAsync(r11.Id);
-
-        // Kỳ 12/2026 tăng +100% (200 kWh so với 100 kWh) -> kích hoạt cảnh báo SpikeAnomaly (>50%)
-        await readingService.SaveDraftReadingAsync(pe1289.MeterId, 2026, 12, pe1289.InitialIndex + 300);
-
-        var res = await aiService.AskAsync(new AiQueryRequest("Top 5 hộ tiêu thụ điện cao nhất kỳ 12/2026", 2026, 12));
-        Assert.Contains("Phát hiện 1 cảnh báo sản lượng tăng đột biến", res.Answer);
-    }
-
-    [Fact]
     public async Task TariffService_EditHouseholdVersion_PreservesOtherTariffGroups()
     {
         await using var scope = await SqlServerTestScope.CreateInitializedAsync();
@@ -844,6 +821,61 @@ public sealed class Stage5WorkflowAndApiTests
         var invoices = await customerClient.GetFromJsonAsync<List<InvoiceListItemDto>>("/api/invoices?year=2026&month=11", JsonOptions);
         var onlyInvoice = Assert.Single(invoices!);
         Assert.Equal("PE01008888", onlyInvoice.CustomerCode);
+    }
+
+    [Fact]
+    public async Task CustomerRole_CanCreateTpBankVietQrAndPayOwnInvoiceOnline_BlockedOnOtherInvoice()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        var customerService = new DienChiNhanh.Data.Services.CustomerMeterService(scope.ContextFactory);
+        var readingService = new DienChiNhanh.Data.Services.ReadingService(scope.ContextFactory);
+        var invoiceService = new DienChiNhanh.Data.Services.InvoiceService(scope.ContextFactory);
+
+        var pe1289 = Assert.Single(await customerService.SearchAsync("PE01001289"));
+        var pe1290 = Assert.Single(await customerService.SearchAsync("PE01001290"));
+
+        var r1 = await readingService.SaveDraftReadingAsync(pe1289.MeterId, 2026, 11, pe1289.InitialIndex + 350);
+        var inv1 = await invoiceService.IssueAsync(r1.Id);
+        var r2 = await readingService.SaveDraftReadingAsync(pe1290.MeterId, 2026, 11, pe1290.InitialIndex + 120);
+        var inv2 = await invoiceService.IssueAsync(r2.Id);
+
+        await using var factory = CreateApiFactory(scope);
+        using var khClient = factory.CreateClient();
+        var khLogin = await LoginAsync(khClient, "khachhang", "123456");
+        khClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", khLogin.Token);
+
+        // 1. Tạo mã VietQR cho hóa đơn hộ khác (PE01001290) -> bị chặn 400
+        var otherQrRes = await khClient.PostAsJsonAsync("/api/v1/payments/create-qr", new { invoiceId = inv2.InvoiceId }, JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, otherQrRes.StatusCode);
+
+        // 2. Tạo mã VietQR cho hóa đơn của chính mình (PE01001289) -> trả TPBank 10007032005 và đúng số tiền
+        var ownQrRes = await khClient.PostAsJsonAsync("/api/v1/payments/create-qr", new { invoiceId = inv1.InvoiceId }, JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, ownQrRes.StatusCode);
+        var qr = await ownQrRes.Content.ReadFromJsonAsync<CreateVietQrResponse>(JsonOptions);
+        Assert.NotNull(qr);
+        Assert.Equal("TPB", qr!.BankId);
+        Assert.Equal("TPBank", qr.BankName);
+        Assert.Equal("10007032005", qr.AccountNumber);
+        Assert.Equal(inv1.TotalVnd, qr.AmountVnd);
+        Assert.StartsWith("https://img.vietqr.io/image/TPB-10007032005-compact2.png?", qr.QrImageUrl);
+        Assert.Contains($"amount={inv1.TotalVnd}", qr.QrImageUrl);
+
+        // 3. Không cho thanh toán hộ khác qua simulate-vietqr-pay khi đang đăng nhập Customer
+        var payOtherRes = await khClient.PostAsJsonAsync("/api/v1/portal/simulate-vietqr-pay", new { invoiceId = inv2.InvoiceId }, JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, payOtherRes.StatusCode);
+
+        // 4. Thanh toán online hóa đơn của chính mình -> 200 OK và hóa đơn chuyển sang Đã thu
+        var payOwnRes = await khClient.PostAsJsonAsync("/api/v1/portal/simulate-vietqr-pay", new { invoiceId = inv1.InvoiceId }, JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, payOwnRes.StatusCode);
+
+        var updatedDetail = await khClient.GetFromJsonAsync<InvoiceDetailDto>($"/api/invoices/{inv1.InvoiceId}", JsonOptions);
+        Assert.NotNull(updatedDetail);
+        Assert.True(updatedDetail!.IsPaid);
+        Assert.Equal(PaymentMethod.BankTransfer, updatedDetail.PaymentMethod);
+
+        // 5. Tạo lại VietQR cho hóa đơn đã thanh toán -> 400 BadRequest
+        var paidQrRes = await khClient.PostAsJsonAsync("/api/v1/payments/create-qr", new { invoiceId = inv1.InvoiceId }, JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, paidQrRes.StatusCode);
     }
 
     private static WebApplicationFactory<Program> CreateApiFactory(SqlServerTestScope scope)

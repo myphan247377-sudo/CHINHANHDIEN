@@ -87,7 +87,7 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(
                 "Máy tính chưa có Microsoft Edge WebView2 Runtime.\nVui lòng cài đặt WebView2 Runtime từ Microsoft để chạy ứng dụng.",
-                "Thiếu thành phần WebView2 – Điện Chi Nhánh",
+                "Thiếu thành phần WebView2 – Electricity bill ProMax",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             Close();
@@ -96,7 +96,7 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(
                 $"Không thể khởi tạo giao diện ứng dụng:\n{ex.Message}",
-                "Lỗi giao diện – Điện Chi Nhánh",
+                "Lỗi giao diện – Electricity bill ProMax",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             Close();

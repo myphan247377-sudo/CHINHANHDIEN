@@ -45,7 +45,7 @@ export const TariffsView: React.FC<TariffsViewProps> = ({ userRole, onToast }) =
   const [customerType, setCustomerType] = useState<CustomerType>('Household');
   const [effectiveMonth, setEffectiveMonth] = useState(12);
   const [effectiveYear, setEffectiveYear] = useState(2026);
-  const [sourceLabel, setSourceLabel] = useState('Giá minh họa dùng cho đồ án');
+  const [sourceLabel, setSourceLabel] = useState('Biểu giá điện hiện hành');
   const [vatPercentInput, setVatPercentInput] = useState('8');
   const [tiers, setTiers] = useState<EditableTier[]>([]);
   const [formError, setFormError] = useState<string | null>(null);

@@ -49,7 +49,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   };
 
   const hasUpdate = Boolean(updateInfo?.hasUpdate);
-  const displayVersion = currentVersion || updateInfo?.currentVersion || '4.2.0';
+  const displayVersion = currentVersion || updateInfo?.currentVersion || '5.0.5';
 
   return (
     <header
@@ -69,10 +69,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           <Zap className="w-3.5 h-3.5 text-white stroke-[2.2]" />
         </div>
         <span className="font-semibold text-[13px] tracking-tight text-[var(--text-primary)]">
-          Điện Chi Nhánh
-        </span>
-        <span className="text-[10.5px] font-medium px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--border)]">
-          Mô phỏng
+          Electricity bill ProMax
         </span>
       </div>
 

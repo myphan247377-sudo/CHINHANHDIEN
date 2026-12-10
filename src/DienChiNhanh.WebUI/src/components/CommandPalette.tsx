@@ -103,15 +103,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: onToggleSidebar,
       },
       {
-        id: 'action:dbsettings',
-        group: 'Hệ thống',
-        label: 'Cấu hình kết nối SQL Server / API Server',
-        hint: 'Đổi chế độ DirectSql / ApiServer hoặc tài khoản CSDL',
-        icon: Database,
-        keywords: 'sql server api server signalr database db kết nối cấu hình',
-        run: onOpenDbSettings,
-      },
-      {
         id: 'action:checkupdate',
         group: 'Hệ thống',
         label: 'Kiểm tra bản cập nhật mới (GitHub Releases)',
@@ -121,6 +112,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: onOpenUpdateModal,
       },
     ];
+
+    if (currentUser?.role === 'Admin') {
+      sysCommands.push({
+        id: 'action:dbsettings',
+        group: 'Hệ thống',
+        label: 'Cấu hình kết nối SQL Server / API Server',
+        hint: 'Đổi chế độ DirectSql / ApiServer hoặc tài khoản CSDL',
+        icon: Database,
+        keywords: 'sql server api server signalr database db kết nối cấu hình',
+        run: onOpenDbSettings,
+      });
+    }
 
     if (currentUser) {
       sysCommands.push({

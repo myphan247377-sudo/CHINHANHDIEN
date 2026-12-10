@@ -39,7 +39,6 @@ import { TariffsView } from './views/TariffsView';
 import { InvoicesView } from './views/InvoicesView';
 import { ReportsView } from './views/ReportsView';
 import { AdminView } from './views/AdminView';
-import { AiAssistantView } from './views/AiAssistantView';
 import { Stage5OperationsView } from './views/Stage5OperationsView';
 
 export const App: React.FC = () => {
@@ -120,7 +119,7 @@ export const App: React.FC = () => {
       .then((info) => {
         if (info) {
           setAppInfo(info);
-          if (!info.initializing && !info.connected) {
+          if (!info.initializing && !info.connected && currentUserRef.current?.role === 'Admin') {
             setDbModalOpen(true);
           }
         }
@@ -161,7 +160,7 @@ export const App: React.FC = () => {
         if (!nextInfo.initializing) {
           if (nextInfo.connected) {
             setDataRefreshKey((k) => k + 1);
-          } else {
+          } else if (currentUserRef.current?.role === 'Admin') {
             setDbModalOpen(true);
           }
         }
@@ -187,13 +186,13 @@ export const App: React.FC = () => {
     };
   }, [pushToast]);
 
-  // Global keyboard shortcuts (Ctrl+K, Ctrl+0..8)
+  // Global keyboard shortcuts (Ctrl+K, Ctrl+0..7)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
-      } else if (currentUser && (e.ctrlKey || e.metaKey) && e.key >= '0' && e.key <= '8') {
+      } else if (currentUser && (e.ctrlKey || e.metaKey) && e.key >= '0' && e.key <= '7') {
         const idx = Number(e.key);
         const item = NAV_ITEMS[idx];
         if (item && item.allowedRoles.includes(currentUser.role)) {
@@ -289,12 +288,23 @@ export const App: React.FC = () => {
     setCurrentUser(user);
     setActiveTab(user.role === 'Customer' ? 'invoices' : 'dashboard');
     setDataRefreshKey((k) => k + 1);
+    void invoke<AppInfoDto>('app.getInfo')
+      .then((info) => {
+        if (info) setAppInfo(info);
+      })
+      .catch(() => {});
   }, []);
 
   const handleLogout = useCallback(() => {
     void invoke('auth.logout').catch(() => {});
     setCurrentUser(null);
+    setDbModalOpen(false);
     setActiveTab('dashboard');
+    void invoke<AppInfoDto>('app.getInfo')
+      .then((info) => {
+        if (info) setAppInfo(info);
+      })
+      .catch(() => {});
   }, []);
 
   const handleClickTitleBarUpdate = useCallback(() => {
@@ -307,6 +317,7 @@ export const App: React.FC = () => {
     setUpdateModalOpen(true);
   }, [updateInfo]);
 
+  const isAdmin = currentUser?.role === 'Admin';
   const isInitializing = appInfo === null || appInfo.initializing;
 
   const activePreset =
@@ -374,7 +385,9 @@ export const App: React.FC = () => {
               onSelectTab={setActiveTab}
               onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
               onOpenThemeSettings={() => setThemeModalOpen(true)}
-              onOpenDbSettings={() => setDbModalOpen(true)}
+              onOpenDbSettings={() => {
+                if (isAdmin) setDbModalOpen(true);
+              }}
               onOpenUpdateModal={handleClickTitleBarUpdate}
               onLogout={handleLogout}
             />
@@ -390,21 +403,21 @@ export const App: React.FC = () => {
                   <div className="flex items-center justify-center gap-2 text-[15px] font-semibold text-[var(--text-primary)]">
                     <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-text)]" />
                     {appInfo?.connectionMode === 'ApiServer'
-                      ? 'Đang kết nối máy chủ API Chi nhánh...'
+                      ? 'Đang kết nối máy chủ API Electricity bill ProMax...'
                       : 'Đang kết nối Microsoft SQL Server...'}
                   </div>
                   <p className="text-[12.5px] text-[var(--text-muted)]">
                     {appInfo?.connectionMode === 'ApiServer'
                       ? 'Đang kiểm tra trạng thái Web API và kênh đồng bộ thời gian thực.'
-                      : 'Đang kiểm tra cấu trúc bảng và đồng bộ dữ liệu chi nhánh điện.'}
+                      : 'Đang kiểm tra cấu trúc bảng và đồng bộ dữ liệu Electricity bill ProMax.'}
                   </p>
                 </div>
                 {appInfo && (
                   <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border)] text-[11.5px] text-[var(--text-secondary)]">
                     <Database className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                     {appInfo.connectionMode === 'ApiServer'
-                      ? 'Đang kết nối máy chủ API Chi nhánh'
-                      : 'Hệ thống cơ sở dữ liệu chi nhánh'}
+                      ? 'Đang kết nối máy chủ API Electricity bill ProMax'
+                      : 'Hệ thống cơ sở dữ liệu Electricity bill ProMax'}
                   </div>
                 )}
               </div>
@@ -412,7 +425,6 @@ export const App: React.FC = () => {
               <LoginView
                 appInfo={appInfo}
                 onLoginSuccess={handleLoginSuccess}
-                onOpenDbSettings={() => setDbModalOpen(true)}
                 onOpenThemeSettings={() => setThemeModalOpen(true)}
                 onToast={pushToast}
               />
@@ -463,7 +475,6 @@ export const App: React.FC = () => {
                 {activeTab === 'admin' && currentUser.role === 'Admin' && (
                   <AdminView currentUser={currentUser} onToast={pushToast} />
                 )}
-                {activeTab === 'ai' && <AiAssistantView onToast={pushToast} />}
               </>
             )}
           </main>
@@ -479,7 +490,9 @@ export const App: React.FC = () => {
         onToggleTheme={handleToggleTheme}
         onOpenThemeSettings={() => setThemeModalOpen(true)}
         onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
-        onOpenDbSettings={() => setDbModalOpen(true)}
+        onOpenDbSettings={() => {
+          if (isAdmin) setDbModalOpen(true);
+        }}
         onOpenUpdateModal={() => setUpdateModalOpen(true)}
         onLogout={handleLogout}
       />
@@ -496,7 +509,7 @@ export const App: React.FC = () => {
       />
 
       <DbSettingsModal
-        open={dbModalOpen}
+        open={dbModalOpen && isAdmin}
         isAuthenticated={Boolean(currentUser)}
         initialError={
           appInfo && !appInfo.initializing && !appInfo.connected ? appInfo.connectionError : null
