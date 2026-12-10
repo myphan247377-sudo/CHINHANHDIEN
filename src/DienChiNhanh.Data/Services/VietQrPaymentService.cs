@@ -56,10 +56,14 @@ public sealed class VietQrPaymentService
             throw new DomainValidationException($"Hóa đơn {invoice.InvoiceNumber} đã được thanh toán.");
         }
 
+        var settings = SePayConfig.LoadSettings();
         var refCode = $"VQR{invoice.Id:D6}{DateTime.UtcNow:yyyyMMddHHmmss}";
-        var transferContent = $"TTDIEN {invoice.InvoiceNumber} {invoice.CustomerCodeSnapshot}";
-        var qrImageUrl = $"https://img.vietqr.io/image/{BankId}-{AccountNumber}-compact2.png?amount={invoice.TotalVnd}&addInfo={Uri.EscapeDataString(transferContent)}";
-        var qrPayload = $"VIETQR|{BankId}|{BankBin}|{AccountNumber}|AMOUNT={invoice.TotalVnd}|REF={refCode}|INFO={transferContent}";
+        var safeInvoiceNo = SePayVerificationService.NormalizeAlphanumeric(invoice.InvoiceNumber);
+        var transferContent = $"TTDIEN {safeInvoiceNo} {invoice.CustomerCodeSnapshot}";
+        var qrImageUrl =
+            $"https://img.vietqr.io/image/{settings.BankId}-{settings.AccountNumber}-compact2.png" +
+            $"?amount={invoice.TotalVnd}&addInfo={Uri.EscapeDataString(transferContent)}&accountName={Uri.EscapeDataString(settings.AccountHolderName)}";
+        var qrPayload = $"VIETQR|{settings.BankId}|{BankBin}|{settings.AccountNumber}|AMOUNT={invoice.TotalVnd}|REF={refCode}|INFO={transferContent}";
 
         return new CreateVietQrResponse(
             InvoiceId: invoice.Id,
@@ -69,10 +73,11 @@ public sealed class VietQrPaymentService
             BankReferenceCode: refCode,
             TransferContent: transferContent,
             QrPayload: qrPayload,
-            BankId: BankId,
-            BankName: BankName,
-            AccountNumber: AccountNumber,
-            QrImageUrl: qrImageUrl);
+            BankId: settings.BankId,
+            BankName: settings.BankName,
+            AccountNumber: settings.AccountNumber,
+            QrImageUrl: qrImageUrl,
+            AccountHolderName: settings.AccountHolderName);
     }
 
     public async Task<WebhookProcessResult> ProcessBankWebhookAsync(

@@ -46,6 +46,7 @@ public sealed class WebBridgeHandler
     private readonly InspectionService _inspectionService;
     private readonly EInvoiceService _eInvoiceService;
     private readonly VietQrPaymentService _vietQrPaymentService;
+    private readonly SePayVerificationService _sePayService;
     private readonly DebtCutoffService _debtCutoffService;
     private readonly CustomerPortalService _customerPortalService;
     private readonly AppUpdateService _appUpdateService;
@@ -76,6 +77,7 @@ public sealed class WebBridgeHandler
         InspectionService inspectionService,
         EInvoiceService eInvoiceService,
         VietQrPaymentService vietQrPaymentService,
+        SePayVerificationService sePayService,
         DebtCutoffService debtCutoffService,
         CustomerPortalService customerPortalService,
         AppUpdateService appUpdateService,
@@ -98,6 +100,7 @@ public sealed class WebBridgeHandler
         _inspectionService = inspectionService;
         _eInvoiceService = eInvoiceService;
         _vietQrPaymentService = vietQrPaymentService;
+        _sePayService = sePayService;
         _debtCutoffService = debtCutoffService;
         _customerPortalService = customerPortalService;
         _appUpdateService = appUpdateService;
@@ -1284,6 +1287,50 @@ public sealed class WebBridgeHandler
                     : await _vietQrPaymentService.CreateDynamicQrAsync(invoiceId, onlyCustomerId);
             }
 
+            case "payments.verifySePay":
+            {
+                var actor = RequireAuthenticated();
+                var invoiceId = GetInt(p, "invoiceId");
+                if (IsApiMode) return await _apiClient.VerifySePayPaymentAsync(invoiceId);
+
+                int? onlyCustomerId = actor.Role == UserRole.Customer ? actor.CustomerId : null;
+                var res = await _sePayService.VerifyInvoicePaymentAsync(invoiceId, onlyCustomerId);
+                if (res.Paid && !res.AlreadyPaid)
+                {
+                    await LogActorAsync(actor, "Payment.SePayAuto", "Invoice", res.InvoiceNumber, res.Message);
+                }
+                return res;
+            }
+
+            case "sepay.getSettings":
+            {
+                RequireRoles(UserRole.Admin);
+                return IsApiMode
+                    ? await _apiClient.GetSePaySettingsAsync()
+                    : SePayConfig.LoadView();
+            }
+
+            case "sepay.saveSettings":
+            {
+                var actor = RequireRoles(UserRole.Admin);
+                var req = DeserializeParams<SaveSePaySettingsRequest>(p);
+                if (IsApiMode) return await _apiClient.SaveSePaySettingsAsync(req);
+
+                var saved = SePayConfig.SaveSettings(req);
+                await LogActorAsync(actor, "SePay.UpdateConfig", "SePayConfig", saved.AccountNumber,
+                    $"Cập nhật cấu hình SePay ({saved.BankName} - {saved.AccountNumber}).");
+                return saved;
+            }
+
+            case "sepay.testConnection":
+            {
+                RequireRoles(UserRole.Admin);
+                var apiToken = GetString(p, "apiToken");
+                return IsApiMode
+                    ? await _apiClient.TestSePayConnectionAsync(apiToken)
+                    : await _sePayService.TestConnectionAsync(apiToken);
+            }
+
             case "payments.simulateVietQr":
             {
                 var actor = RequireAuthenticated();
@@ -1636,7 +1683,7 @@ public sealed class WebBridgeHandler
     private object BuildAppInfo()
     {
         var version = Assembly.GetExecutingAssembly().GetName().Version;
-        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.5";
+        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.6";
         var current = _dbFactory.CurrentSettings;
         var isAdmin = _currentUser?.Role == UserRole.Admin;
 

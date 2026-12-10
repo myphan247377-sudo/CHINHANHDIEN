@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using DienChiNhanh.Core.Entities;
 
 namespace DienChiNhanh.Data.Models;
@@ -201,7 +202,66 @@ public sealed record CreateVietQrResponse(
     string BankId = "TPB",
     string BankName = "TPBank",
     string AccountNumber = "10007032005",
-    string QrImageUrl = "");
+    string QrImageUrl = "",
+    string AccountHolderName = "PHAN VAN MY");
+
+public sealed record SePayTransactionDto(
+    string Id,
+    string Gateway,
+    string TransactionDate,
+    string AccountNumber,
+    decimal AmountIn,
+    decimal AmountOut,
+    string TransactionContent,
+    string ReferenceNumber,
+    string Code);
+
+public sealed record SePayVerifyResultDto(
+    bool Paid,
+    bool AlreadyPaid,
+    string Status,
+    string Message,
+    int InvoiceId,
+    string InvoiceNumber,
+    int? PaymentId = null,
+    string? BankReferenceCode = null,
+    long? MatchedAmountVnd = null,
+    string? MatchedContent = null,
+    string? TransactionDate = null,
+    bool AutoReconnectTriggered = false,
+    int CheckedTransactionCount = 0);
+
+public sealed record SePayTestConnectionResultDto(
+    bool Success,
+    string Message,
+    int BankAccountCount = 0,
+    string? MatchedAccountNumber = null,
+    string? MatchedAccountHolder = null,
+    string? MatchedBankName = null);
+
+public sealed record SePayWebhookPayload(
+    [property: JsonPropertyName("id")] long Id,
+    [property: JsonPropertyName("gateway")] string? Gateway,
+    [property: JsonPropertyName("transactionDate")] string? TransactionDate,
+    [property: JsonPropertyName("accountNumber")] string? AccountNumber,
+    [property: JsonPropertyName("code")] string? Code,
+    [property: JsonPropertyName("content")] string? Content,
+    [property: JsonPropertyName("transferType")] string? TransferType,
+    [property: JsonPropertyName("transferAmount")] decimal TransferAmount,
+    [property: JsonPropertyName("accumulated")] decimal? Accumulated,
+    [property: JsonPropertyName("subAccount")] string? SubAccount,
+    [property: JsonPropertyName("referenceCode")] string? ReferenceCode,
+    [property: JsonPropertyName("description")] string? Description);
+
+public sealed record SaveSePaySettingsRequest(
+    string? ApiToken = null,
+    string? BankId = null,
+    string? BankName = null,
+    string? AccountNumber = null,
+    string? AccountHolderName = null,
+    string? WebhookApiKey = null,
+    bool ClearApiToken = false,
+    bool ClearWebhookApiKey = false);
 
 public sealed record BankWebhookRequest(
     string BankReferenceCode,

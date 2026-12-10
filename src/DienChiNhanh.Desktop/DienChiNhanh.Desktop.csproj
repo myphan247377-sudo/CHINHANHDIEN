@@ -21,9 +21,9 @@
     <AssemblyTitle>Electricity bill ProMax</AssemblyTitle>
     <Product>Electricity bill ProMax – Quản lý &amp; Tính tiền điện</Product>
     <Company>Electricity bill ProMax</Company>
-    <Version>5.0.5</Version>
-    <AssemblyVersion>5.0.5.0</AssemblyVersion>
-    <FileVersion>5.0.5.0</FileVersion>
+    <Version>5.0.6</Version>
+    <AssemblyVersion>5.0.6.0</AssemblyVersion>
+    <FileVersion>5.0.6.0</FileVersion>
     <Description>Hệ thống quản lý và tính tiền điện Electricity bill ProMax</Description>
   </PropertyGroup>
 

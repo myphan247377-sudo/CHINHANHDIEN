@@ -29,7 +29,7 @@ if ($vpkCmd) {
     dotnet publish (Join-Path $root "src\DienChiNhanh.Desktop\DienChiNhanh.Desktop.csproj") `
         -c Release -r win-x64 --self-contained true -o $velopackApp
     if ($LASTEXITCODE -eq 0) {
-        & $vpkCmd.Source pack -u DienChiNhanh -v "5.0.5" -p $velopackApp -e "DienChiNhanh.Desktop.exe" -o $velopackOut
+        & $vpkCmd.Source pack -u DienChiNhanh -v "5.0.6" -p $velopackApp -e "DienChiNhanh.Desktop.exe" -o $velopackOut
         $setupFile = Get-ChildItem (Join-Path $velopackOut "*Setup.exe") -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($setupFile) {
             Copy-Item $setupFile.FullName (Join-Path $releaseDir "DienChiNhanh-win-Setup.exe") -Force

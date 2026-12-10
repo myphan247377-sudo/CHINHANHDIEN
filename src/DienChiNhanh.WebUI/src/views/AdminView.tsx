@@ -10,10 +10,22 @@ import {
   Search,
   Loader2,
   Trash2,
+  Landmark,
+  PlugZap,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import { BridgeError, invoke } from '../lib/bridge';
 import { formatDateTime } from '../lib/format';
-import { AuditLogDto, CustomerMeterDto, ToastItem, UserDto, UserRole } from '../lib/types';
+import {
+  AuditLogDto,
+  CustomerMeterDto,
+  SePaySettingsViewDto,
+  SePayTestConnectionResultDto,
+  ToastItem,
+  UserDto,
+  UserRole,
+} from '../lib/types';
 import { ConfirmModal } from '../components/ConfirmModal';
 
 interface AdminViewProps {
@@ -50,7 +62,7 @@ export function formatRoleName(role: UserRole): string {
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) => {
-  const [subTab, setSubTab] = useState<'users' | 'audit'>('users');
+  const [subTab, setSubTab] = useState<'users' | 'audit' | 'sepay'>('users');
 
   // Users state
   const [users, setUsers] = useState<UserDto[]>([]);
@@ -71,6 +83,19 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
   const [logs, setLogs] = useState<AuditLogDto[]>([]);
   const [auditSearch, setAuditSearch] = useState('');
   const [loadingAudit, setLoadingAudit] = useState(false);
+
+  // SePay config state
+  const [sePayView, setSePayView] = useState<SePaySettingsViewDto | null>(null);
+  const [sePayApiToken, setSePayApiToken] = useState('');
+  const [sePayBankId, setSePayBankId] = useState('TPB');
+  const [sePayBankName, setSePayBankName] = useState('TPBank');
+  const [sePayAccountNumber, setSePayAccountNumber] = useState('10007032005');
+  const [sePayHolderName, setSePayHolderName] = useState('PHAN VAN MY');
+  const [sePayWebhookKey, setSePayWebhookKey] = useState('');
+  const [loadingSePay, setLoadingSePay] = useState(false);
+  const [savingSePay, setSavingSePay] = useState(false);
+  const [testingSePay, setTestingSePay] = useState(false);
+  const [sePayTestResult, setSePayTestResult] = useState<SePayTestConnectionResultDto | null>(null);
 
   const uniqueActiveCustomers = React.useMemo(() => {
     const map = new Map<number, CustomerMeterDto>();
@@ -151,11 +176,35 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
     }
   }, [auditSearch, onToast]);
 
+  const loadSePaySettings = useCallback(async () => {
+    setLoadingSePay(true);
+    try {
+      const cfg = await invoke<SePaySettingsViewDto>('sepay.getSettings');
+      setSePayView(cfg);
+      setSePayBankId(cfg.bankId || 'TPB');
+      setSePayBankName(cfg.bankName || 'TPBank');
+      setSePayAccountNumber(cfg.accountNumber || '10007032005');
+      setSePayHolderName(cfg.accountHolderName || 'PHAN VAN MY');
+      setSePayApiToken('');
+      setSePayWebhookKey('');
+    } catch (err) {
+      onToast({
+        kind: 'error',
+        title: 'Lỗi tải cấu hình SePay',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setLoadingSePay(false);
+    }
+  }, [onToast]);
+
   useEffect(() => {
     if (subTab === 'users') {
       void loadUsers(undefined);
-    } else {
+    } else if (subTab === 'audit') {
       void loadAudit();
+    } else {
+      void loadSePaySettings();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subTab]);
@@ -239,6 +288,62 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
     }
   };
 
+  const handleSaveSePaySettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingSePay) return;
+    setSavingSePay(true);
+    try {
+      const saved = await invoke<SePaySettingsViewDto>('sepay.saveSettings', {
+        apiToken: sePayApiToken.trim() || null,
+        bankId: sePayBankId.trim() || 'TPB',
+        bankName: sePayBankName.trim() || 'TPBank',
+        accountNumber: sePayAccountNumber.trim() || '10007032005',
+        accountHolderName: sePayHolderName.trim() || 'PHAN VAN MY',
+        webhookApiKey: sePayWebhookKey.trim() || null,
+      });
+      setSePayView(saved);
+      setSePayApiToken('');
+      setSePayWebhookKey('');
+      onToast({
+        kind: 'success',
+        message: `Đã lưu cấu hình SePay cho ${saved.bankName} (${saved.accountNumber}).`,
+      });
+    } catch (err) {
+      onToast({
+        kind: 'error',
+        title: 'Không thể lưu cấu hình SePay',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSavingSePay(false);
+    }
+  };
+
+  const handleTestSePayConnection = async () => {
+    if (testingSePay) return;
+    setTestingSePay(true);
+    setSePayTestResult(null);
+    try {
+      const res = await invoke<SePayTestConnectionResultDto>('sepay.testConnection', {
+        apiToken: sePayApiToken.trim() || null,
+      });
+      setSePayTestResult(res);
+      onToast({
+        kind: res.success ? 'success' : 'error',
+        title: res.success ? 'Kết nối SePay thành công' : 'Kiểm tra kết nối SePay thất bại',
+        message: res.message,
+      });
+    } catch (err) {
+      onToast({
+        kind: 'error',
+        title: 'Lỗi kiểm tra kết nối SePay',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTestingSePay(false);
+    }
+  };
+
   return (
     <div className="h-full flex flex-col gap-3.5 animate-fade-in">
       {/* Header */}
@@ -276,6 +381,18 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
           >
             <History className="w-3.5 h-3.5" />
             Nhật ký thao tác (Audit Log)
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('sepay')}
+            className={`px-3 h-7.5 rounded-md text-[12px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
+              subTab === 'sepay'
+                ? 'bg-[var(--accent)] text-white'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Landmark className="w-3.5 h-3.5" />
+            Cấu hình SePay
           </button>
         </div>
       </div>
@@ -547,7 +664,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
             </form>
           </div>
         </div>
-      ) : (
+      ) : subTab === 'audit' ? (
         <div className="flex-1 min-h-0 flex flex-col gap-3">
           <div className="flex items-center gap-2">
             <form
@@ -625,6 +742,174 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 overflow-auto">
+          <div className="cosmic-panel max-w-3xl rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden">
+            <div className="px-5 py-3 border-b border-[var(--border)] bg-[var(--bg-elevated)] flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                  Tích hợp tự động xác thực giao dịch ngân hàng qua SePay
+                </h2>
+                <p className="text-[11.5px] text-[var(--text-muted)]">
+                  Token được lưu cục bộ trên máy chủ/thiết bị ({sePayView?.configPath || 'sepay-config.json'}), không đồng bộ lên Git.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={loadingSePay}
+                onClick={() => void loadSePaySettings()}
+                className="h-7 px-2.5 rounded-md text-[11.5px] font-medium bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)] flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${loadingSePay ? 'animate-spin' : ''}`} />
+                Tải lại
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSaveSePaySettings(e)} className="p-5 space-y-4">
+              <div className="p-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                <span className="text-[var(--text-secondary)]">
+                  Trạng thái API Token:{' '}
+                  {sePayView?.hasApiToken ? (
+                    <strong className="text-[var(--success-text)] font-mono">
+                      Đã cấu hình ({sePayView.maskedApiToken})
+                    </strong>
+                  ) : (
+                    <strong className="text-[var(--warning-text)]">Chưa cấu hình</strong>
+                  )}
+                </span>
+                <span className="text-[var(--text-muted)] font-mono text-[11px]">
+                  Webhook: POST /api/v1/payments/sepay-webhook
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                  SePay API Token (User API Bearer)
+                </label>
+                <input
+                  type="password"
+                  value={sePayApiToken}
+                  onChange={(e) => setSePayApiToken(e.target.value)}
+                  placeholder={
+                    sePayView?.hasApiToken
+                      ? `Để trống để giữ nguyên token (${sePayView.maskedApiToken})`
+                      : 'Nhập SePay API Token...'
+                  }
+                  className="w-full h-9 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] text-[12.5px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                    Mã ngân hàng VietQR (Bank ID)
+                  </label>
+                  <input
+                    type="text"
+                    value={sePayBankId}
+                    onChange={(e) => setSePayBankId(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] text-[12.5px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                    Tên ngân hàng hiển thị
+                  </label>
+                  <input
+                    type="text"
+                    value={sePayBankName}
+                    onChange={(e) => setSePayBankName(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] text-[12.5px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                    Số tài khoản nhận tiền
+                  </label>
+                  <input
+                    type="text"
+                    value={sePayAccountNumber}
+                    onChange={(e) => setSePayAccountNumber(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] text-[12.5px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                    Tên chủ tài khoản
+                  </label>
+                  <input
+                    type="text"
+                    value={sePayHolderName}
+                    onChange={(e) => setSePayHolderName(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] text-[12.5px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                  Webhook API Key (tùy chọn, dùng cho Header Authorization: Apikey ...)
+                </label>
+                <input
+                  type="password"
+                  value={sePayWebhookKey}
+                  onChange={(e) => setSePayWebhookKey(e.target.value)}
+                  placeholder={
+                    sePayView?.hasWebhookApiKey
+                      ? `Để trống để giữ nguyên (${sePayView.maskedWebhookApiKey})`
+                      : 'Để trống nếu dùng chung với SePay API Token'
+                  }
+                  className="w-full h-9 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] text-[12.5px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+
+              {sePayTestResult && (
+                <div
+                  className={`p-3 rounded-lg border text-[12px] flex items-start gap-2 ${
+                    sePayTestResult.success
+                      ? 'bg-[var(--success-bg)] border-[var(--success-border)] text-[var(--success-text)]'
+                      : 'bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger-text)]'
+                  }`}
+                >
+                  {sePayTestResult.success ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span>{sePayTestResult.message}</span>
+                </div>
+              )}
+
+              <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={testingSePay}
+                  onClick={() => void handleTestSePayConnection()}
+                  className="h-9 px-3.5 rounded-lg text-[12.5px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border)] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {testingSePay ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <PlugZap className="w-3.5 h-3.5" />
+                  )}
+                  Kiểm tra kết nối SePay
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSePay}
+                  className="h-9 px-4 rounded-lg text-[12.5px] font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {savingSePay ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  Lưu cấu hình SePay
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

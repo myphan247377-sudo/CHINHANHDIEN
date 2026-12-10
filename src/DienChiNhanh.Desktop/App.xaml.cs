@@ -60,6 +60,7 @@ public partial class App : Application
         services.AddSingleton<InspectionService>();
         services.AddSingleton<EInvoiceService>();
         services.AddSingleton<VietQrPaymentService>();
+        services.AddSingleton<SePayVerificationService>();
         services.AddSingleton<DebtCutoffService>();
         services.AddSingleton<CustomerPortalService>();
         services.AddSingleton<AppUpdateService>();

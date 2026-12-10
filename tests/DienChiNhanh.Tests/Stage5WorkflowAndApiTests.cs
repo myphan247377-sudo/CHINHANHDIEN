@@ -4,10 +4,12 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DienChiNhanh.Core.Billing;
 using DienChiNhanh.Core.Entities;
 using DienChiNhanh.Core.Security;
 using DienChiNhanh.Data;
 using DienChiNhanh.Data.Models;
+using DienChiNhanh.Data.Services;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -878,11 +880,212 @@ public sealed class Stage5WorkflowAndApiTests
         Assert.Equal(HttpStatusCode.BadRequest, paidQrRes.StatusCode);
     }
 
-    private static WebApplicationFactory<Program> CreateApiFactory(SqlServerTestScope scope)
+    [Fact]
+    public async Task SePayVerification_MatchesBankTransferAndSettlesInvoiceIdempotently()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        var customerService = new CustomerMeterService(scope.ContextFactory);
+        var readingService = new ReadingService(scope.ContextFactory);
+        var invoiceService = new InvoiceService(scope.ContextFactory);
+
+        var pe1289 = Assert.Single(await customerService.SearchAsync("PE01001289"));
+        var pe1290 = Assert.Single(await customerService.SearchAsync("PE01001290"));
+
+        var r1 = await readingService.SaveDraftReadingAsync(pe1289.MeterId, 2026, 11, pe1289.InitialIndex + 200);
+        var inv1 = await invoiceService.IssueAsync(r1.Id);
+        var r2 = await readingService.SaveDraftReadingAsync(pe1290.MeterId, 2026, 11, pe1290.InitialIndex + 90);
+        await invoiceService.IssueAsync(r2.Id);
+
+        // Gắn 1 lệnh cắt điện đang Approved cho inv1 để kiểm tra tự hủy khi SePay gạch nợ
+        await using (var db = scope.ContextFactory.CreateDbContext())
+        {
+            var invEntity = await db.Invoices.Include(i => i.Contract).FirstAsync(i => i.Id == inv1.InvoiceId);
+            invEntity.DueDate = DateOnly.FromDateTime(DateTime.Today.AddDays(-20));
+            db.CutoffOrders.Add(new CutoffOrder
+            {
+                InvoiceId = invEntity.Id,
+                ContractId = invEntity.ContractId,
+                OrderCode = $"CD-SEPAY-{invEntity.Id}",
+                OrderType = CutoffOrderType.Cutoff,
+                Status = CutoffOrderStatus.Approved,
+                ProposedBy = "nvkd01",
+                ApprovedBy = "giamdoc",
+                ApprovedAt = DateTime.UtcNow,
+                Note = "Lệnh cắt thử nghiệm hủy tự động qua SePay"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var normalizedInv = SePayVerificationService.NormalizeAlphanumeric(inv1.InvoiceNumber);
+        var responseJson = "{\"status\":200,\"transactions\":[]}";
+        var stubHandler = new StubSePayMessageHandler(_ => responseJson);
+        var sePaySettings = new SePaySettings(
+            ApiToken: "unit-test-sepay-token",
+            BankId: "TPB",
+            BankName: "TPBank",
+            AccountNumber: "10007032005",
+            AccountHolderName: "PHAN VAN MY");
+        var sePayService = new SePayVerificationService(scope.ContextFactory, stubHandler, sePaySettings);
+
+        // 1. Chưa có giao dịch -> PENDING
+        var pendingRes = await sePayService.VerifyInvoicePaymentAsync(inv1.InvoiceId, pe1289.CustomerId);
+        Assert.False(pendingRes.Paid);
+        Assert.Equal("PENDING", pendingRes.Status);
+
+        // 2. Giao dịch thiếu tiền -> UNDERPAID
+        responseJson = JsonSerializer.Serialize(new
+        {
+            status = 200,
+            transactions = new[]
+            {
+                new
+                {
+                    id = "99001",
+                    gateway = "TPBank",
+                    transaction_date = "2026-11-20 10:00:00",
+                    account_number = "10007032005",
+                    amount_in = (inv1.TotalVnd - 1000).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture),
+                    amount_out = "0.00",
+                    transaction_content = $"TTDIEN {normalizedInv} {pe1289.CustomerCode}",
+                    reference_number = "FT99001",
+                    code = ""
+                }
+            }
+        });
+        var underpaidRes = await sePayService.VerifyInvoicePaymentAsync(inv1.InvoiceId, pe1289.CustomerId);
+        Assert.False(underpaidRes.Paid);
+        Assert.Equal("UNDERPAID", underpaidRes.Status);
+
+        // 3. Khách hàng khác kiểm tra hóa đơn inv1 -> bị chặn
+        await Assert.ThrowsAsync<DomainValidationException>(() =>
+            sePayService.VerifyInvoicePaymentAsync(inv1.InvoiceId, pe1290.CustomerId));
+
+        // 4. Giao dịch đủ tiền (nội dung ngân hàng bỏ dấu gạch ngang) -> PAID + hủy lệnh cắt điện
+        responseJson = JsonSerializer.Serialize(new
+        {
+            status = 200,
+            transactions = new[]
+            {
+                new
+                {
+                    id = "99002",
+                    gateway = "TPBank",
+                    transaction_date = "2026-11-20 10:05:00",
+                    account_number = "10007032005",
+                    amount_in = inv1.TotalVnd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture),
+                    amount_out = "0.00",
+                    transaction_content = $"TTDIEN {normalizedInv} {pe1289.CustomerCode}",
+                    reference_number = "FT99002",
+                    code = ""
+                }
+            }
+        });
+        var paidRes = await sePayService.VerifyInvoicePaymentAsync(inv1.InvoiceId, pe1289.CustomerId);
+        Assert.True(paidRes.Paid);
+        Assert.False(paidRes.AlreadyPaid);
+        Assert.Equal("PAID", paidRes.Status);
+        Assert.StartsWith("SEPAY-99002", paidRes.BankReferenceCode);
+
+        // 5. Gọi kiểm tra lại -> ALREADY_PAID, không tạo Payment thứ 2
+        var replayRes = await sePayService.VerifyInvoicePaymentAsync(inv1.InvoiceId, pe1289.CustomerId);
+        Assert.True(replayRes.Paid);
+        Assert.True(replayRes.AlreadyPaid);
+        Assert.Equal("ALREADY_PAID", replayRes.Status);
+
+        await using (var verifyDb = scope.ContextFactory.CreateDbContext())
+        {
+            var invDb = await verifyDb.Invoices.Include(i => i.Payment).FirstAsync(i => i.Id == inv1.InvoiceId);
+            Assert.Equal(InvoiceStatus.Paid, invDb.InvoiceStatus);
+            Assert.NotNull(invDb.Payment);
+            Assert.Equal(PaymentMethod.BankTransfer, invDb.Payment!.PaymentMethod);
+            Assert.Equal(1, await verifyDb.Payments.CountAsync(p => p.InvoiceId == inv1.InvoiceId));
+            var cutoff = await verifyDb.CutoffOrders.FirstAsync(o => o.InvoiceId == inv1.InvoiceId && o.OrderType == CutoffOrderType.Cutoff);
+            Assert.Equal(CutoffOrderStatus.CancelledPaid, cutoff.Status);
+        }
+    }
+
+    [Fact]
+    public async Task SePayWebhook_ValidatesApikeyAndSettlesInvoiceAutomatically()
+    {
+        const string testWebhookKey = "UnitTest-SePay-Webhook-Key-2026";
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        var customerService = new CustomerMeterService(scope.ContextFactory);
+        var readingService = new ReadingService(scope.ContextFactory);
+        var invoiceService = new InvoiceService(scope.ContextFactory);
+
+        var pe1289 = Assert.Single(await customerService.SearchAsync("PE01001289"));
+        var reading = await readingService.SaveDraftReadingAsync(pe1289.MeterId, 2026, 11, pe1289.InitialIndex + 175);
+        var invoice = await invoiceService.IssueAsync(reading.Id);
+        var normalizedInv = SePayVerificationService.NormalizeAlphanumeric(invoice.InvoiceNumber);
+
+        await using var factory = CreateApiFactory(scope, testWebhookKey);
+        using var client = factory.CreateClient();
+
+        var webhookPayload = new
+        {
+            id = 5500123L,
+            gateway = "TPBank",
+            transactionDate = "2026-11-21 14:20:00",
+            accountNumber = "10007032005",
+            code = "",
+            content = $"CT TPB TTDIEN {normalizedInv} {pe1289.CustomerCode}",
+            transferType = "in",
+            transferAmount = (decimal)invoice.TotalVnd,
+            accumulated = 1500000m,
+            subAccount = (string?)null,
+            referenceCode = "FT5500123",
+            description = "SePay Webhook Payment"
+        };
+
+        // 1. Sai Apikey -> 401 Unauthorized
+        var badReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/payments/sepay-webhook")
+        {
+            Content = JsonContent.Create(webhookPayload)
+        };
+        badReq.Headers.Add("Authorization", "Apikey wrong-key");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(badReq)).StatusCode);
+
+        // 2. Đúng Apikey -> 200 OK {"success": true} và gạch nợ hóa đơn
+        var okReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/payments/sepay-webhook")
+        {
+            Content = JsonContent.Create(webhookPayload)
+        };
+        okReq.Headers.Add("Authorization", $"Apikey {testWebhookKey}");
+        var okRes = await client.SendAsync(okReq);
+        Assert.Equal(HttpStatusCode.OK, okRes.StatusCode);
+        var okBody = await okRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.True(okBody.GetProperty("success").GetBoolean());
+        Assert.Equal("PAID", okBody.GetProperty("status").GetString());
+
+        // 3. Gửi lại webhook (idempotency) -> vẫn 200 OK {"success": true}, status ALREADY_PAID, không trùng Payment
+        var replayReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/payments/sepay-webhook")
+        {
+            Content = JsonContent.Create(webhookPayload)
+        };
+        replayReq.Headers.Add("Authorization", $"Apikey {testWebhookKey}");
+        var replayRes = await client.SendAsync(replayReq);
+        Assert.Equal(HttpStatusCode.OK, replayRes.StatusCode);
+        var replayBody = await replayRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.True(replayBody.GetProperty("success").GetBoolean());
+        Assert.Equal("ALREADY_PAID", replayBody.GetProperty("status").GetString());
+
+        await using var verifyDb = scope.ContextFactory.CreateDbContext();
+        var invDb = await verifyDb.Invoices.Include(i => i.Payment).FirstAsync(i => i.Id == invoice.InvoiceId);
+        Assert.Equal(InvoiceStatus.Paid, invDb.InvoiceStatus);
+        Assert.NotNull(invDb.Payment);
+        Assert.Equal(1, await verifyDb.Payments.CountAsync(p => p.InvoiceId == invoice.InvoiceId));
+    }
+
+    private static WebApplicationFactory<Program> CreateApiFactory(SqlServerTestScope scope, string? sePayWebhookKey = null)
     {
         var dynamicFactory = (DynamicAppDbContextFactory)scope.ContextFactory;
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
+            if (!string.IsNullOrWhiteSpace(sePayWebhookKey))
+            {
+                builder.UseSetting("SePay:WebhookApiKey", sePayWebhookKey);
+            }
+
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<DynamicAppDbContextFactory>();
@@ -891,6 +1094,18 @@ public sealed class Stage5WorkflowAndApiTests
                 services.AddSingleton<IDbContextFactory<AppDbContext>>(dynamicFactory);
             });
         });
+    }
+
+    private sealed class StubSePayMessageHandler(Func<HttpRequestMessage, string> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var json = responder(request);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+            });
+        }
     }
 
     private static async Task<(string Token, string RefreshToken)> LoginAsync(HttpClient client, string username, string password)

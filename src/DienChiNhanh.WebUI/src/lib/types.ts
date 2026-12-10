@@ -664,6 +664,44 @@ export interface CreateVietQrResponse {
   bankName?: string;
   accountNumber?: string;
   qrImageUrl?: string;
+  accountHolderName?: string;
+}
+
+export interface SePayVerifyResultDto {
+  paid: boolean;
+  alreadyPaid: boolean;
+  status: string;
+  message: string;
+  invoiceId: number;
+  invoiceNumber: string;
+  paymentId?: number | null;
+  bankReferenceCode?: string | null;
+  matchedAmountVnd?: number | null;
+  matchedContent?: string | null;
+  transactionDate?: string | null;
+  autoReconnectTriggered: boolean;
+  checkedTransactionCount: number;
+}
+
+export interface SePaySettingsViewDto {
+  hasApiToken: boolean;
+  maskedApiToken: string;
+  bankId: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolderName: string;
+  hasWebhookApiKey: boolean;
+  maskedWebhookApiKey: string;
+  configPath: string;
+}
+
+export interface SePayTestConnectionResultDto {
+  success: boolean;
+  message: string;
+  bankAccountCount: number;
+  matchedAccountNumber?: string | null;
+  matchedAccountHolder?: string | null;
+  matchedBankName?: string | null;
 }
 
 export interface WebhookProcessResult {

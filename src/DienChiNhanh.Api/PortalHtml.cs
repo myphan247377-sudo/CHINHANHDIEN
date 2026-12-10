@@ -581,7 +581,7 @@ internal static class PortalHtml
       }
 
       document.getElementById('qrDetails').innerHTML = `
-        <div><strong>Ngân hàng:</strong> ${qr.bankName || 'TPBank'} · <strong>STK:</strong> <code>${qr.accountNumber || '10007032005'}</code></div>
+        <div><strong>Ngân hàng:</strong> ${qr.bankName || 'TPBank'} · <strong>STK:</strong> <code>${qr.accountNumber || '10007032005'}</code> · <strong>Chủ TK:</strong> ${qr.accountHolderName || 'PHAN VAN MY'}</div>
         <div><strong>Số hóa đơn:</strong> ${qr.invoiceNumber} · <strong>Số tiền:</strong> <span style="color:var(--evn-red); font-weight:800;">${fmt(qr.amountVnd)}</span></div>
         <div><strong>Mã tham chiếu giao dịch:</strong> <code>${qr.bankReferenceCode}</code></div>
         <div><strong>Nội dung chuyển khoản:</strong> <code>${qr.transferContent}</code></div>

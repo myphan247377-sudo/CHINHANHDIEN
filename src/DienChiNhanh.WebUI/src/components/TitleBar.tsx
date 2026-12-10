@@ -49,7 +49,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   };
 
   const hasUpdate = Boolean(updateInfo?.hasUpdate);
-  const displayVersion = currentVersion || updateInfo?.currentVersion || '5.0.5';
+  const displayVersion = currentVersion || updateInfo?.currentVersion || '5.0.6';
 
   return (
     <header

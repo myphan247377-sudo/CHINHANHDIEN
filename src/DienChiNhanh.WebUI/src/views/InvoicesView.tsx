@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   RefreshCw,
@@ -15,6 +15,8 @@ import {
   Copy,
   Check,
   CreditCard,
+  ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import { invoke } from '../lib/bridge';
 import {
@@ -35,10 +37,10 @@ import {
   InvoicePreviewDto,
   PaymentMethod,
   PaymentResultDto,
+  SePayVerifyResultDto,
   ToastItem,
   UserDto,
   UserRole,
-  WebhookProcessResult,
 } from '../lib/types';
 import { PeriodPicker } from '../components/PeriodPicker';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -112,6 +114,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [vietQrData, setVietQrData] = useState<CreateVietQrResponse | null>(null);
   const [vietQrImgError, setVietQrImgError] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [sePayStatus, setSePayStatus] = useState<SePayVerifyResultDto | null>(null);
+  const [sePayChecking, setSePayChecking] = useState(false);
+  const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
+  const sePayBusyRef = useRef(false);
 
   const selectedItem = useMemo(
     () => items.find((x) => x.readingId === selectedReadingId) ?? null,
@@ -281,6 +287,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     setVietQrLoading(true);
     setVietQrImgError(false);
     setCopiedField(null);
+    setSePayStatus(null);
+    setLastCheckedAt(null);
     try {
       const qr = await invoke<CreateVietQrResponse>('payments.createQr', {
         invoiceId: issuedDoc.invoiceId,
@@ -298,39 +306,64 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     }
   };
 
-  const handleConfirmVietQrPaid = async () => {
-    if (!vietQrData || actionBusy) return;
-    setActionBusy(true);
-    try {
-      const res = await invoke<WebhookProcessResult>('payments.simulateVietQr', {
-        invoiceId: vietQrData.invoiceId,
-      });
-      if (res.statusCode === 200) {
-        setVietQrModalOpen(false);
-        setVietQrData(null);
-        onToast({
-          kind: 'success',
-          title: 'Thanh toán online VietQR thành công',
-          message: `Đã ghi nhận thanh toán hóa đơn ${issuedDoc?.invoiceNumber ?? ''} qua ${vietQrData.bankName || 'TPBank'} (${vietQrData.accountNumber || '10007032005'}).`,
+  const verifySePayOnce = useCallback(
+    async (manualTrigger: boolean) => {
+      if (!vietQrData || sePayBusyRef.current) return;
+      sePayBusyRef.current = true;
+      setSePayChecking(true);
+      try {
+        const res = await invoke<SePayVerifyResultDto>('payments.verifySePay', {
+          invoiceId: vietQrData.invoiceId,
         });
-        await loadList(year, month, filter, selectedItem?.readingId ?? null);
-      } else {
-        onToast({
-          kind: 'error',
-          title: 'Xác nhận thanh toán chưa thành công',
-          message: res.message,
-        });
+        setSePayStatus(res);
+        setLastCheckedAt(new Date().toLocaleTimeString('vi-VN'));
+
+        if (res.paid) {
+          setVietQrModalOpen(false);
+          setVietQrData(null);
+          onToast({
+            kind: 'success',
+            title: 'Xác thực thanh toán SePay thành công',
+            message: `${res.message}${res.bankReferenceCode ? ` (Mã GD: ${res.bankReferenceCode})` : ''}`,
+          });
+          await loadList(year, month, filter, selectedItem?.readingId ?? null);
+        } else if (manualTrigger) {
+          onToast({
+            kind: res.status === 'UNDERPAID' || res.status === 'SEPAY_ERROR' || res.status === 'NOT_CONFIGURED' ? 'error' : 'info',
+            title: res.status === 'UNDERPAID' ? 'Số tiền chuyển khoản chưa đủ' : 'Chưa ghi nhận chuyển khoản khớp',
+            message: res.message,
+          });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (manualTrigger) {
+          onToast({
+            kind: 'error',
+            title: 'Lỗi kiểm tra giao dịch SePay',
+            message: msg,
+          });
+        }
+      } finally {
+        sePayBusyRef.current = false;
+        setSePayChecking(false);
       }
-    } catch (err) {
-      onToast({
-        kind: 'error',
-        title: 'Lỗi thanh toán online VietQR',
-        message: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setActionBusy(false);
+    },
+    [vietQrData, year, month, filter, selectedItem?.readingId, loadList, onToast],
+  );
+
+  useEffect(() => {
+    if (!vietQrModalOpen || !vietQrData) {
+      return;
     }
-  };
+
+    const timer = window.setInterval(() => {
+      void verifySePayOnce(false);
+    }, 5000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [vietQrModalOpen, vietQrData, verifySePayOnce]);
 
   const handleCopyText = async (fieldKey: string, value: string) => {
     try {
@@ -1027,6 +1060,13 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--text-muted)]">Chủ tài khoản</span>
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    {vietQrData.accountHolderName || 'PHAN VAN MY'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-[var(--text-muted)]">Số tài khoản</span>
                   <div className="flex items-center gap-1.5">
                     <span className="font-mono font-bold text-[var(--text-primary)]">
@@ -1082,16 +1122,48 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                   <span className="font-mono text-[var(--text-secondary)]">{vietQrData.bankReferenceCode}</span>
                 </div>
               </div>
+
+              <div
+                className={`p-3 rounded-xl border text-[12px] flex items-start gap-2.5 ${
+                  sePayStatus?.status === 'UNDERPAID' || sePayStatus?.status === 'SEPAY_ERROR' || sePayStatus?.status === 'NOT_CONFIGURED'
+                    ? 'bg-[var(--warning-bg)] border-[var(--warning-border)] text-[var(--warning-text)]'
+                    : 'bg-[var(--info-bg)] border-[var(--info-border)] text-[var(--info-text)]'
+                }`}
+              >
+                {sePayChecking ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0 mt-0.5" />
+                ) : sePayStatus?.status === 'UNDERPAID' || sePayStatus?.status === 'SEPAY_ERROR' || sePayStatus?.status === 'NOT_CONFIGURED' ? (
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="font-semibold">
+                    {sePayChecking
+                      ? 'Đang kiểm tra sao kê TPBank qua SePay...'
+                      : 'Tự động xác thực giao dịch SePay (mỗi 5 giây)'}
+                  </div>
+                  <div className="text-[11.5px] opacity-90">
+                    {sePayStatus?.message ||
+                      'Sau khi chuyển khoản đúng số tiền và nội dung, hệ thống sẽ tự động gạch nợ hóa đơn ngay lập tức.'}
+                  </div>
+                  {lastCheckedAt && (
+                    <div className="text-[10.5px] opacity-75">
+                      Kiểm tra gần nhất lúc {lastCheckedAt}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="px-5 py-3 bg-[var(--bg-elevated)] border-t border-[var(--border)] flex items-center justify-between gap-2">
               <span className="text-[11px] text-[var(--text-muted)]">
-                Quét QR trên app ngân hàng rồi xác nhận để cập nhật hóa đơn.
+                Quét QR chuyển khoản thật để SePay tự động xác thực.
               </span>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  disabled={actionBusy}
+                  disabled={sePayChecking}
                   onClick={() => setVietQrModalOpen(false)}
                   className="px-3.5 h-8 rounded-lg text-[12.5px] font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border)] cursor-pointer"
                 >
@@ -1099,12 +1171,16 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={actionBusy}
-                  onClick={() => void handleConfirmVietQrPaid()}
+                  disabled={sePayChecking}
+                  onClick={() => void verifySePayOnce(true)}
                   className="px-4 h-8 rounded-lg text-[12.5px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  {actionBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  Xác nhận đã chuyển khoản
+                  {sePayChecking ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  Kiểm tra giao dịch ngay
                 </button>
               </div>
             </div>

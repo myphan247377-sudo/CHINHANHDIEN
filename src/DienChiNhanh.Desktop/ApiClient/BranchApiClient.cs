@@ -290,6 +290,18 @@ public sealed class BranchApiClient : IDisposable, IAsyncDisposable
     public Task<CreateVietQrResponse> CreateDynamicQrAsync(int invoiceId) =>
         SendJsonAsync<CreateVietQrResponse>(HttpMethod.Post, "/api/v1/payments/create-qr", new { invoiceId });
 
+    public Task<SePayVerifyResultDto> VerifySePayPaymentAsync(int invoiceId) =>
+        SendJsonAsync<SePayVerifyResultDto>(HttpMethod.Post, "/api/v1/payments/verify-sepay", new { invoiceId });
+
+    public Task<SePaySettingsViewDto> GetSePaySettingsAsync() =>
+        SendJsonAsync<SePaySettingsViewDto>(HttpMethod.Get, "/api/v1/sepay/settings");
+
+    public Task<SePaySettingsViewDto> SaveSePaySettingsAsync(SaveSePaySettingsRequest req) =>
+        SendJsonAsync<SePaySettingsViewDto>(HttpMethod.Post, "/api/v1/sepay/settings", req);
+
+    public Task<SePayTestConnectionResultDto> TestSePayConnectionAsync(string? apiToken = null) =>
+        SendJsonAsync<SePayTestConnectionResultDto>(HttpMethod.Post, "/api/v1/sepay/test", new { apiToken });
+
     public Task<WebhookProcessResult> SimulateVietQrPayAsync(int invoiceId) =>
         SendJsonAsync<WebhookProcessResult>(HttpMethod.Post, "/api/v1/portal/simulate-vietqr-pay", new { invoiceId }, requireAuth: false);
 

@@ -7,7 +7,9 @@ src/DienChiNhanh.Desktop/Assets/default-db-config.json
 appsettings.Local.json
 appsettings.Production.json
 db-config.json
+sepay-config.json
 ai-config.json
+src/DienChiNhanh.Desktop/Assets/default-sepay-config.json
 *.stage3bak
 *.user
 .vs/

@@ -38,6 +38,7 @@ builder.Services.AddSingleton<ContractService>();
 builder.Services.AddSingleton<InspectionService>();
 builder.Services.AddSingleton<EInvoiceService>();
 builder.Services.AddSingleton<VietQrPaymentService>();
+builder.Services.AddSingleton<SePayVerificationService>();
 builder.Services.AddSingleton<DebtCutoffService>();
 builder.Services.AddSingleton<CustomerPortalService>();
 builder.Services.AddSingleton<JwtTokenService>();
@@ -188,7 +189,7 @@ api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFacto
     return Results.Ok(new
     {
         ok = true,
-        version = "5.0.5",
+        version = "5.0.6",
         server = settings.Server,
         database = settings.Database,
         dbConnected,
@@ -1081,6 +1082,96 @@ v1.MapPost("/payments/create-qr", [Authorize] async (
     return Results.Ok(await vietQrPaymentService.CreateDynamicQrAsync(req.InvoiceId, onlyCustomerId));
 });
 
+v1.MapPost("/payments/verify-sepay", [Authorize] async (
+    VerifySePayApiRequest req,
+    HttpContext ctx,
+    SePayVerificationService sePayService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    int? onlyCustomerId = null;
+    if (actor.Role == UserRole.Customer)
+    {
+        onlyCustomerId = JwtTokenService.ExtractCustomerId(ctx.User)
+            ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+    }
+
+    var res = await sePayService.VerifyInvoicePaymentAsync(req.InvoiceId, onlyCustomerId);
+    if (res.Paid && !res.AlreadyPaid)
+    {
+        var summary = $"Xác thực tự động SePay gạch nợ hóa đơn {res.InvoiceNumber} ({res.BankReferenceCode}).";
+        await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Payment.SePayAuto", "Invoice", res.InvoiceNumber, summary);
+        await notifier.NotifyChangedAsync("payments", summary, actor.Username);
+    }
+
+    return Results.Ok(res);
+});
+
+v1.MapPost("/payments/sepay-webhook", [AllowAnonymous] async (
+    SePayWebhookPayload payload,
+    HttpContext ctx,
+    IConfiguration configuration,
+    SePayVerificationService sePayService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var authHeader = ctx.Request.Headers.Authorization.FirstOrDefault();
+    var configKey = configuration["SePay:WebhookApiKey"];
+    if (string.IsNullOrWhiteSpace(configKey))
+    {
+        configKey = configuration["SePay:ApiToken"];
+    }
+
+    var (statusCode, success, res) = await sePayService.ProcessSePayWebhookAsync(payload, authHeader, configKey);
+    if (statusCode == StatusCodes.Status401Unauthorized)
+    {
+        return Results.Json(new { success = false, message = res.Message }, statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    if (res.Paid && !res.AlreadyPaid)
+    {
+        var summary = $"SePay Webhook tự động gạch nợ hóa đơn {res.InvoiceNumber} ({res.BankReferenceCode}).";
+        await auditService.LogAsync("sepay-webhook", "SePay Webhook", "System", "Payment.SePayWebhook", "Invoice", res.InvoiceNumber, summary);
+        await notifier.NotifyChangedAsync("payments", summary, "sepay-webhook");
+    }
+
+    return Results.Ok(new
+    {
+        success,
+        status = res.Status,
+        message = res.Message,
+        invoiceId = res.InvoiceId,
+        paymentId = res.PaymentId
+    });
+});
+
+v1.MapGet("/sepay/settings", [Authorize(Policy = "AdminOnly")] () =>
+    Results.Ok(SePayConfig.LoadView()));
+
+v1.MapPost("/sepay/settings", [Authorize(Policy = "AdminOnly")] async (
+    SaveSePaySettingsRequest req,
+    HttpContext ctx,
+    AuditService auditService) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var saved = SePayConfig.SaveSettings(req);
+    await auditService.LogAsync(
+        actor.Username,
+        actor.FullName,
+        actor.RoleLabel,
+        "SePay.UpdateConfig",
+        "SePayConfig",
+        saved.AccountNumber,
+        $"Cập nhật cấu hình SePay cho {saved.BankName} - {saved.AccountNumber} ({saved.AccountHolderName}).");
+    return Results.Ok(saved);
+});
+
+v1.MapPost("/sepay/test", [Authorize(Policy = "AdminOnly")] async (
+    TestSePayApiRequest? req,
+    SePayVerificationService sePayService) =>
+    Results.Ok(await sePayService.TestConnectionAsync(req?.ApiToken)));
+
 v1.MapPost("/payments/webhook", [AllowAnonymous] async (
     BankWebhookRequest req,
     HttpContext ctx,
@@ -1356,6 +1447,8 @@ public sealed record IssueAllInvoicesApiRequest(int Year, int Month);
 public sealed record RetryTaxApiRequest(int Year, int Month);
 public sealed record AdjustInvoiceApiRequest(InvoiceKind Kind, long SurchargeVnd, long RefundVnd, string Reason);
 public sealed record CreateQrApiRequest(int InvoiceId);
+public sealed record VerifySePayApiRequest(int InvoiceId);
+public sealed record TestSePayApiRequest(string? ApiToken = null);
 public sealed record ReconcileStatementApiRequest(IReadOnlyList<BankStatementRow> Rows);
 public sealed record ScanOverdueApiRequest(DateOnly? AsOfDate = null);
 public sealed record IssueCutoffApiRequest(int InvoiceId, string? Note = null);
