@@ -1642,3 +1642,24 @@ END;
 COMMIT;
 GO
 
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261211135023_AddEncryptedPasswordToAppUser'
+)
+BEGIN
+    ALTER TABLE [AppUsers] ADD [EncryptedPassword] nvarchar(300) NULL;
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261211135023_AddEncryptedPasswordToAppUser'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261211135023_AddEncryptedPasswordToAppUser', N'10.0.15');
+END;
+
+COMMIT;
+GO
+

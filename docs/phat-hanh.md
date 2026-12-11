@@ -13,7 +13,7 @@ Lệnh này biên dịch `DienChiNhanh.WebUI`, chạy bộ kiểm thử xUnit tr
 - `DienChiNhanh-win-Setup.exe`: Bộ cài đặt Windows qua Velopack (tự tạo khi máy có `vpk` hoặc trên GitHub Actions).
 - `SHA256SUMS.txt`: Bảng băm SHA-256 kiểm tra toàn vẹn tệp tải về.
 
-> **Hiện trạng phát hành:** Mã nguồn hiện tại là **`v5.0.7`** (đồng bộ hoàn chỉnh theo `N1.docx`, đã đóng gói sẵn cấu hình kết nối mặc định, thanh toán VietQR TPBank + xác thực SePay tự động, `81/81` bài kiểm thử xanh trên SQL Server `.\SQLEXPRESS`).
+> **Hiện trạng phát hành:** Mã nguồn hiện tại là **`v5.0.8`** (đồng bộ hoàn chỉnh theo `N1.docx`, đã đóng gói sẵn cấu hình kết nối mặc định, thanh toán VietQR TPBank + xác thực SePay tự động, hotline hỗ trợ `0346 902 527`, Admin xem/đổi mật khẩu tài khoản, `84/84` bài kiểm thử xanh trên SQL Server `.\SQLEXPRESS`).
 
 ---
 
@@ -22,7 +22,7 @@ Kho lưu trữ GitHub chính thức: `https://github.com/myphan247377-sudo/CHINH
 
 Quy trình `.github/workflows/ci-release.yml`:
 - Trên mỗi lần `push` / `pull_request` tới `main`/`master`: build WebUI, build solution `.NET 10` và chạy kiểm thử đơn vị.
-- Khi đẩy một tag dạng `v*` (ví dụ `git tag v5.0.7 && git push origin v5.0.7`):
+- Khi đẩy một tag dạng `v*` (ví dụ `git tag v5.0.8 && git push origin v5.0.8`):
   1. Đóng gói `DienChiNhanh.Desktop.exe`, `DienChiNhanh.Api.exe` và bộ cài `DienChiNhanh-win-Setup.exe`.
   2. Nếu kho GitHub có các bí mật **Azure Trusted Signing** (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_CERT_PROFILE`), tự động ký số các tệp `.exe`.
   3. Tính `SHA256SUMS.txt` và xuất bản lên GitHub Releases.
@@ -32,7 +32,7 @@ Quy trình `.github/workflows/ci-release.yml`:
 
 ---
 
-## 3. Quét ảnh công tơ (`OCR`) & Cấu hình SePay tự động xác thực thanh toán (`v5.0.7`)
+## 3. Quét ảnh công tơ (`OCR`) & Cấu hình SePay tự động xác thực thanh toán (`v5.0.8`)
 
 *(Lưu ý: Tính năng Trợ lý AI Insights đã được gỡ bỏ khỏi giao diện và API từ `v5.0.5`; hệ thống giữ nguyên tính năng **Quét ảnh công tơ OCR** tại màn hình Ghi điện.)*
 
@@ -48,7 +48,7 @@ Quy trình `.github/workflows/ci-release.yml`:
 
 ---
 
-## 4. Trạng thái hoàn thiện Giai đoạn 5 (`v5.0.0` → `v5.0.7`)
+## 4. Trạng thái hoàn thiện Giai đoạn 5 (`v5.0.0` → `v5.0.8`)
 1. Đã hoàn tất toàn bộ 6 pha (`GĐ5.1` → `GĐ5.6`) và phủ đủ `20 Test Cases` (`TC01`–`TC20`) + 5 ví dụ kiểm chứng trên SQL Server thật.
-2. Đã nâng cấp xuyên suốt `v5.0.1`–`v5.0.7`: đóng gói cấu hình DB mặc định cho bản chạy ngay, xóa vĩnh viễn cascade khách hàng, gắn kết 1-1 tài khoản `Customer` & cô lập dữ liệu, thanh toán VietQR TPBank + xác thực tự động SePay API/Webhook, khóa cấu hình kết nối SQL chỉ dành riêng cho `Admin` và đồng bộ đầy đủ tài liệu phát hành.
+2. Đã nâng cấp xuyên suốt `v5.0.1`–`v5.0.8`: đóng gói cấu hình DB mặc định cho bản chạy ngay, xóa vĩnh viễn cascade khách hàng, gắn kết 1-1 tài khoản `Customer` & cô lập dữ liệu, thanh toán VietQR TPBank + xác thực tự động SePay API/Webhook, khóa cấu hình kết nối SQL chỉ dành riêng cho `Admin`, bỏ điền nhanh tài khoản mẫu ở LoginView, thêm hotline hỗ trợ `0346 902 527` và cho phép `Admin` xem/đổi mật khẩu tài khoản.
 3. Đã hoàn thiện API `/api/v1`, Cổng khách hàng `/portal` và các dịch vụ Sandbox (`AMR`, `TaxGateway`, `VietQR Webhook`, `NotificationLog`) hoạt động độc lập trong bản phát hành.

@@ -15,8 +15,10 @@ import {
   Sparkles,
   DownloadCloud,
   Workflow,
+  Phone,
+  Copy,
 } from 'lucide-react';
-import { AppInfoDto, AppVersionCheckResult, TabKey, UserDto, UserRole } from '../lib/types';
+import { AppInfoDto, AppVersionCheckResult, TabKey, ToastItem, UserDto, UserRole } from '../lib/types';
 import { formatRoleName } from '../views/AdminView';
 
 export interface NavItemConfig {
@@ -116,6 +118,7 @@ interface SidebarProps {
   onOpenDbSettings: () => void;
   onOpenUpdateModal: () => void;
   onLogout: () => void;
+  onToast?: (toast: Omit<ToastItem, 'id'>) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -130,7 +133,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenDbSettings,
   onOpenUpdateModal,
   onLogout,
+  onToast,
 }) => {
+  const handleCopySupport = async () => {
+    try {
+      await navigator.clipboard.writeText('0346902527');
+      onToast?.({
+        kind: 'success',
+        message: 'Đã sao chép số hỗ trợ khách hàng 0346 902 527.',
+      });
+    } catch {
+      onToast?.({
+        kind: 'info',
+        message: 'Số hỗ trợ khách hàng: 0346 902 527.',
+      });
+    }
+  };
   const hasUpdate = Boolean(updateInfo?.hasUpdate);
   const isAdmin = currentUser?.role === 'Admin';
   const isConnected = appInfo?.connected ?? true;
@@ -279,6 +297,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {collapsed ? (
           <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => void handleCopySupport()}
+              title="Hỗ trợ khách hàng: 0346 902 527 (bấm để sao chép)"
+              className="w-full h-9 rounded-lg flex items-center justify-center text-[var(--accent-text)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border)] transition-colors cursor-pointer"
+            >
+              <Phone className="w-4 h-4" />
+            </button>
             {hasUpdate && (
               <button
                 type="button"
@@ -310,87 +336,110 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             )}
           </div>
-        ) : isAdmin ? (
-          <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] p-2.5 space-y-2">
-            <div className="flex items-center justify-between gap-1.5">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    isInitializing
-                      ? 'bg-amber-400 animate-pulse'
-                      : isConnected
-                        ? 'bg-emerald-500'
-                        : 'bg-rose-500'
+        ) : (
+          <div className="space-y-2">
+            {isAdmin ? (
+              <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isInitializing
+                          ? 'bg-amber-400 animate-pulse'
+                          : isConnected
+                            ? 'bg-emerald-500'
+                            : 'bg-rose-500'
+                      }`}
+                    />
+                    <span className="text-[11.5px] font-medium text-[var(--text-primary)] truncate">
+                      {isInitializing
+                        ? isApiMode
+                          ? 'Đang kết nối API...'
+                          : 'Đang kết nối SQL...'
+                        : isConnected
+                          ? isApiMode
+                            ? appInfo?.signalRConnected
+                              ? 'API + SignalR'
+                              : 'API Server'
+                            : 'SQL Server'
+                          : isApiMode
+                            ? 'Mất kết nối API'
+                            : 'Mất kết nối SQL'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenUpdateModal}
+                    title={
+                      hasUpdate
+                        ? `Có bản mới v${updateInfo?.latestVersion} — bấm để cập nhật`
+                        : 'Kiểm tra phiên bản mới trên GitHub Releases'
+                    }
+                    className={`text-[10.5px] font-mono px-1.5 py-0.5 rounded border inline-flex items-center gap-1 cursor-pointer shrink-0 ${
+                      hasUpdate
+                        ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-400/50 font-semibold'
+                        : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--accent-text)] border-[var(--border)]'
+                    }`}
+                  >
+                    {hasUpdate && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+                    <DownloadCloud className="w-3 h-3" />
+                    {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.8'}`}
+                  </button>
+                </div>
+                <p className="text-[11px] font-mono text-[var(--text-muted)] truncate" title={serverLabel}>
+                  {serverLabel}
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenDbSettings}
+                  className="w-full flex items-center justify-center gap-1.5 h-7 rounded-md text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border)] transition-colors cursor-pointer"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  {isApiMode ? 'Cấu hình kết nối API' : 'Cấu hình kết nối'}
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 px-1">
+                <span className="text-[11px] text-[var(--text-muted)]">Phiên bản</span>
+                <button
+                  type="button"
+                  onClick={onOpenUpdateModal}
+                  title={
+                    hasUpdate
+                      ? `Có bản mới v${updateInfo?.latestVersion} — bấm để cập nhật`
+                      : 'Kiểm tra phiên bản mới trên GitHub Releases'
+                  }
+                  className={`text-[10.5px] font-mono px-1.5 py-0.5 rounded border inline-flex items-center gap-1 cursor-pointer shrink-0 ${
+                    hasUpdate
+                      ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-400/50 font-semibold'
+                      : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--accent-text)] border-[var(--border)]'
                   }`}
-                />
-                <span className="text-[11.5px] font-medium text-[var(--text-primary)] truncate">
-                  {isInitializing
-                    ? isApiMode
-                      ? 'Đang kết nối API...'
-                      : 'Đang kết nối SQL...'
-                    : isConnected
-                      ? isApiMode
-                        ? appInfo?.signalRConnected
-                          ? 'API + SignalR'
-                          : 'API Server'
-                        : 'SQL Server'
-                      : isApiMode
-                        ? 'Mất kết nối API'
-                        : 'Mất kết nối SQL'}
-                </span>
+                >
+                  {hasUpdate && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+                  <DownloadCloud className="w-3 h-3" />
+                  {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.8'}`}
+                </button>
+              </div>
+            )}
+            <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] px-2.5 py-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10.5px] text-[var(--text-muted)]">Hỗ trợ khách hàng</div>
+                <a
+                  href="tel:0346902527"
+                  className="text-[12px] font-bold font-mono text-[var(--accent-text)] hover:underline"
+                >
+                  0346 902 527
+                </a>
               </div>
               <button
                 type="button"
-                onClick={onOpenUpdateModal}
-                title={
-                  hasUpdate
-                    ? `Có bản mới v${updateInfo?.latestVersion} — bấm để cập nhật`
-                    : 'Kiểm tra phiên bản mới trên GitHub Releases'
-                }
-                className={`text-[10.5px] font-mono px-1.5 py-0.5 rounded border inline-flex items-center gap-1 cursor-pointer shrink-0 ${
-                  hasUpdate
-                    ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-400/50 font-semibold'
-                    : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--accent-text)] border-[var(--border)]'
-                }`}
+                onClick={() => void handleCopySupport()}
+                title="Sao chép số hỗ trợ 0346 902 527"
+                className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-[var(--border)] cursor-pointer shrink-0"
               >
-                {hasUpdate && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
-                <DownloadCloud className="w-3 h-3" />
-                {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.7'}`}
+                <Copy className="w-3.5 h-3.5" />
               </button>
             </div>
-            <p className="text-[11px] font-mono text-[var(--text-muted)] truncate" title={serverLabel}>
-              {serverLabel}
-            </p>
-            <button
-              type="button"
-              onClick={onOpenDbSettings}
-              className="w-full flex items-center justify-center gap-1.5 h-7 rounded-md text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border)] transition-colors cursor-pointer"
-            >
-              <Settings2 className="w-3.5 h-3.5" />
-              {isApiMode ? 'Cấu hình kết nối API' : 'Cấu hình kết nối'}
-            </button>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between gap-2 px-1">
-            <span className="text-[11px] text-[var(--text-muted)]">Phiên bản</span>
-            <button
-              type="button"
-              onClick={onOpenUpdateModal}
-              title={
-                hasUpdate
-                  ? `Có bản mới v${updateInfo?.latestVersion} — bấm để cập nhật`
-                  : 'Kiểm tra phiên bản mới trên GitHub Releases'
-              }
-              className={`text-[10.5px] font-mono px-1.5 py-0.5 rounded border inline-flex items-center gap-1 cursor-pointer shrink-0 ${
-                hasUpdate
-                  ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-400/50 font-semibold'
-                  : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--accent-text)] border-[var(--border)]'
-              }`}
-            >
-              {hasUpdate && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
-              <DownloadCloud className="w-3 h-3" />
-              {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.7'}`}
-            </button>
           </div>
         )}
       </div>

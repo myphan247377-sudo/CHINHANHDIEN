@@ -390,6 +390,7 @@ export const App: React.FC = () => {
               }}
               onOpenUpdateModal={handleClickTitleBarUpdate}
               onLogout={handleLogout}
+              onToast={pushToast}
             />
           )}
 

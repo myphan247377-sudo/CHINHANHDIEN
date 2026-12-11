@@ -46,6 +46,7 @@ export interface UserDto {
   customerId?: number | null;
   customerCode?: string | null;
   customerName?: string | null;
+  currentPassword?: string | null;
 }
 
 export interface AuditLogDto {

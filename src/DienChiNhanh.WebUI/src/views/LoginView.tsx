@@ -6,8 +6,11 @@ import {
   LogIn,
   Loader2,
   AlertCircle,
-  ShieldCheck,
   Sparkles,
+  Phone,
+  Copy,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { invoke } from '../lib/bridge';
 import { AppInfoDto, ToastItem, UserDto } from '../lib/types';
@@ -19,14 +22,8 @@ interface LoginViewProps {
   onToast: (toast: Omit<ToastItem, 'id'>) => void;
 }
 
-const DEMO_ACCOUNTS = [
-  { label: 'Quản trị', username: 'admin', pass: 'admin123', badge: 'Full quyền' },
-  { label: 'Giám đốc CN', username: 'giamdoc', pass: '123456', badge: 'Duyệt giá & cắt điện' },
-  { label: 'NV Kinh doanh', username: 'nvkd01', pass: '123456', badge: 'HĐ & Phát hành' },
-  { label: 'NV Ghi điện', username: 'ghidien', pass: '123456', badge: 'Ghi số & AMR' },
-  { label: 'Thu ngân', username: 'thungan', pass: '123456', badge: 'VietQR & Đối soát' },
-  { label: 'Khách hàng', username: 'khachhang', pass: '123456', badge: 'Xem hóa đơn' },
-];
+const SUPPORT_PHONE_DISPLAY = '0346 902 527';
+const SUPPORT_PHONE_RAW = '0346902527';
 
 export const LoginView: React.FC<LoginViewProps> = ({
   appInfo,
@@ -34,10 +31,26 @@ export const LoginView: React.FC<LoginViewProps> = ({
   onOpenThemeSettings,
   onToast,
 }) => {
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleCopySupportPhone = async () => {
+    try {
+      await navigator.clipboard.writeText(SUPPORT_PHONE_RAW);
+      onToast({
+        kind: 'success',
+        message: `Đã sao chép số hỗ trợ ${SUPPORT_PHONE_DISPLAY}.`,
+      });
+    } catch {
+      onToast({
+        kind: 'info',
+        message: `Số điện thoại hỗ trợ khách hàng: ${SUPPORT_PHONE_DISPLAY}.`,
+      });
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,7 +133,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 autoFocus
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="VD: admin"
+                placeholder="Nhập tên đăng nhập"
                 className="w-full h-9.5 pl-9 pr-3 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] text-[var(--text-primary)] outline-none"
               />
             </div>
@@ -133,12 +146,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <div className="relative">
               <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full h-9.5 pl-9 pr-3 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] text-[var(--text-primary)] outline-none"
+                placeholder="Nhập mật khẩu"
+                className="w-full h-9.5 pl-9 pr-9 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] text-[var(--text-primary)] outline-none"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
           </div>
 
@@ -155,36 +176,32 @@ export const LoginView: React.FC<LoginViewProps> = ({
             Đăng nhập Electricity bill ProMax
           </button>
 
-          {/* Quick-fill demo roles */}
-          <div className="pt-3 border-t border-[var(--border)] space-y-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-              <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-              Điền nhanh tài khoản mẫu
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {DEMO_ACCOUNTS.map((acc) => (
+          {/* Hỗ trợ khách hàng */}
+          <div className="pt-3 border-t border-[var(--border)]">
+            <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border)] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
+                  <Phone className="w-3.5 h-3.5" />
+                  Liên hệ hỗ trợ khách hàng
+                </div>
                 <button
-                  key={acc.username}
                   type="button"
-                  onClick={() => {
-                    setUsername(acc.username);
-                    setPassword(acc.pass);
-                    setErrorMsg(null);
-                  }}
-                  className={`p-2 rounded-lg text-left border transition-colors cursor-pointer ${
-                    username === acc.username
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40'
-                      : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border-[var(--border)]'
-                  }`}
+                  onClick={() => void handleCopySupportPhone()}
+                  className="h-6.5 px-2 rounded-md text-[11px] font-medium bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)] inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                    {acc.label}
-                  </div>
-                  <div className="text-[10.5px] font-mono text-[var(--text-muted)]">
-                    {acc.username} · {acc.badge}
-                  </div>
+                  <Copy className="w-3 h-3" />
+                  Sao chép
                 </button>
-              ))}
+              </div>
+              <a
+                href={`tel:${SUPPORT_PHONE_RAW}`}
+                className="inline-flex items-center gap-2 text-[15px] font-bold font-mono text-[var(--text-primary)] hover:text-[var(--accent-text)] transition-colors"
+              >
+                {SUPPORT_PHONE_DISPLAY}
+              </a>
+              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                Hỗ trợ cấp lại mật khẩu, tra cứu hóa đơn &amp; giải đáp dịch vụ điện lực.
+              </p>
             </div>
           </div>
         </form>

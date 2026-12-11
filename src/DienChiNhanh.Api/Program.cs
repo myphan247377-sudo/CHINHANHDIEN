@@ -189,7 +189,7 @@ api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFacto
     return Results.Ok(new
     {
         ok = true,
-        version = "5.0.7",
+        version = "5.0.8",
         server = settings.Server,
         database = settings.Database,
         dbConnected,
@@ -389,6 +389,14 @@ api.MapGet("/auth/session", [Authorize] async (
 api.MapGet("/users", [Authorize(Policy = "AdminOnly")] (AuthService authService) =>
     authService.GetAllUsersAsync());
 
+api.MapGet("/users/by-customer/{customerId:int}", [Authorize(Policy = "AdminOnly")] async (
+    int customerId,
+    AuthService authService) =>
+{
+    var user = await authService.GetUserByCustomerIdAsync(customerId);
+    return Results.Ok(user);
+});
+
 api.MapPost("/users", [Authorize(Policy = "AdminOnly")] async (
     SaveUserRequest req,
     HttpContext ctx,
@@ -402,6 +410,22 @@ api.MapPost("/users", [Authorize(Policy = "AdminOnly")] async (
     await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "User.Save", "AppUser", saved.Username, summary);
     await notifier.NotifyChangedAsync("users", summary, actor.Username);
     return Results.Ok(saved);
+});
+
+api.MapPost("/users/{userId:int}/password", [Authorize(Policy = "AdminOnly")] async (
+    int userId,
+    ChangeUserPasswordRequest req,
+    HttpContext ctx,
+    AuthService authService,
+    AuditService auditService,
+    IBranchRealtimeNotifier notifier) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    var updated = await authService.ChangeUserPasswordAsync(userId, req.NewPassword);
+    var summary = $"Quản trị viên đổi mật khẩu cho tài khoản '{updated.Username}' ({updated.FullName}).";
+    await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "User.ChangePassword", "AppUser", updated.Username, summary);
+    await notifier.NotifyChangedAsync("users", summary, actor.Username);
+    return Results.Ok(updated);
 });
 
 api.MapPatch("/users/{userId:int}/active", [Authorize(Policy = "AdminOnly")] async (

@@ -139,8 +139,14 @@ public sealed class BranchApiClient : IDisposable, IAsyncDisposable
     public Task<List<UserDto>> GetUsersAsync() =>
         SendJsonAsync<List<UserDto>>(HttpMethod.Get, "/api/users");
 
+    public Task<UserDto?> GetUserByCustomerAsync(int customerId) =>
+        SendJsonAsync<UserDto?>(HttpMethod.Get, $"/api/users/by-customer/{customerId}");
+
     public Task<UserDto> SaveUserAsync(SaveUserRequest req) =>
         SendJsonAsync<UserDto>(HttpMethod.Post, "/api/users", req);
+
+    public Task<UserDto> ChangeUserPasswordAsync(int userId, string newPassword) =>
+        SendJsonAsync<UserDto>(HttpMethod.Post, $"/api/users/{userId}/password", new ChangeUserPasswordRequest(newPassword));
 
     public Task SetUserActiveAsync(int userId, bool isActive) =>
         SendJsonAsync<JsonElement>(HttpMethod.Patch, $"/api/users/{userId}/active", new { isActive });

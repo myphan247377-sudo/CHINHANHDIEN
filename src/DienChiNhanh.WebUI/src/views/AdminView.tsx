@@ -14,6 +14,10 @@ import {
   PlugZap,
   CheckCircle2,
   AlertTriangle,
+  Eye,
+  EyeOff,
+  Copy,
+  KeyRound,
 } from 'lucide-react';
 import { BridgeError, invoke } from '../lib/bridge';
 import { formatDateTime } from '../lib/format';
@@ -77,7 +81,13 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
   const [userFormError, setUserFormError] = useState<string | null>(null);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [savingUser, setSavingUser] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
   const [confirmDeleteUserOpen, setConfirmDeleteUserOpen] = useState(false);
+  const [userSearch, setUserSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'customer' | 'staff'>('all');
+  const [revealedPasswordIds, setRevealedPasswordIds] = useState<Record<number, boolean>>({});
+  const [showFormCurrentPassword, setShowFormCurrentPassword] = useState(false);
+  const [showFormNewPassword, setShowFormNewPassword] = useState(false);
 
   // Audit state
   const [logs, setLogs] = useState<AuditLogDto[]>([]);
@@ -107,6 +117,23 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
     return Array.from(map.values());
   }, [activeCustomers]);
 
+  const filteredUsers = React.useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (roleFilter === 'customer' && u.role !== 'Customer') return false;
+      if (roleFilter === 'staff' && u.role === 'Customer') return false;
+      if (!q) return true;
+      return (
+        u.username.toLowerCase().includes(q) ||
+        u.fullName.toLowerCase().includes(q) ||
+        (u.customerCode ?? '').toLowerCase().includes(q) ||
+        (u.customerName ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [users, userSearch, roleFilter]);
+
+  const selectedUser = users.find((u) => u.id === selectedUserId) ?? null;
+
   const populateUser = useCallback((u: UserDto) => {
     setSelectedUserId(u.id);
     setEditingId(u.id);
@@ -115,6 +142,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
     setRole(u.role);
     setCustomerId(u.customerId ?? null);
     setPassword('');
+    setShowFormCurrentPassword(false);
+    setShowFormNewPassword(false);
     setUserFormError(null);
   }, []);
 
@@ -126,6 +155,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
     setRole('MeterReader');
     setCustomerId(null);
     setPassword('');
+    setShowFormCurrentPassword(false);
+    setShowFormNewPassword(false);
     setUserFormError(null);
   };
 
@@ -267,6 +298,53 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
     }
   };
 
+  const handleCopyUserPassword = async (u: UserDto) => {
+    if (!u.currentPassword) return;
+    try {
+      await navigator.clipboard.writeText(u.currentPassword);
+      onToast({
+        kind: 'success',
+        message: `Đã sao chép mật khẩu tài khoản '${u.username}'.`,
+      });
+    } catch {
+      onToast({
+        kind: 'info',
+        message: `Mật khẩu tài khoản '${u.username}': ${u.currentPassword}`,
+      });
+    }
+  };
+
+  const handleChangePasswordQuick = async () => {
+    if (!editingId || changingPassword || savingUser) return;
+    setUserFormError(null);
+    setChangingPassword(true);
+    try {
+      const updated = await invoke<UserDto>('users.changePassword', {
+        userId: editingId,
+        newPassword: password,
+      });
+      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      setPassword('');
+      setShowFormCurrentPassword(true);
+      setShowFormNewPassword(false);
+      onToast({
+        kind: 'success',
+        message: `Đã đổi mật khẩu cho tài khoản '${updated.username}'.`,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof BridgeError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      setUserFormError(msg);
+      onToast({ kind: 'error', message: msg });
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
   const handleDeleteUser = async () => {
     if (!editingId || savingUser) return;
     setSavingUser(true);
@@ -401,27 +479,64 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5">
           {/* Users Table */}
           <div className="cosmic-panel lg:col-span-7 flex flex-col min-h-0 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--bg-elevated)] flex items-center justify-between">
-              <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                Danh sách tài khoản ({users.length})
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={loadingUsers}
-                  onClick={() => void loadUsers(selectedUserId)}
-                  className="h-7 px-2.5 rounded-md text-[11.5px] font-medium bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)] flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw className={`w-3 h-3 ${loadingUsers ? 'animate-spin' : ''}`} />
-                  Tải lại
-                </button>
-                <button
-                  type="button"
-                  onClick={startNewUser}
-                  className="h-7 px-2.5 rounded-md text-[11.5px] font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white flex items-center gap-1 cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" /> Thêm tài khoản
-                </button>
+            <div className="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--bg-elevated)] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+                  Danh sách tài khoản ({filteredUsers.length}/{users.length})
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={loadingUsers}
+                    onClick={() => void loadUsers(selectedUserId)}
+                    className="h-7 px-2.5 rounded-md text-[11.5px] font-medium bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)] flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${loadingUsers ? 'animate-spin' : ''}`} />
+                    Tải lại
+                  </button>
+                  <button
+                    type="button"
+                    onClick={startNewUser}
+                    className="h-7 px-2.5 rounded-md text-[11.5px] font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" /> Thêm tài khoản
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[180px]">
+                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Tìm tài khoản, họ tên, mã khách hàng..."
+                    className="w-full h-7.5 pl-8 pr-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[12px] text-[var(--text-primary)] outline-none"
+                  />
+                </div>
+                <div className="inline-flex p-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border)] text-[11px]">
+                  {(
+                    [
+                      { key: 'all', label: 'Tất cả' },
+                      { key: 'customer', label: 'Khách hàng' },
+                      { key: 'staff', label: 'Nhân viên & QT' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setRoleFilter(f.key)}
+                      className={`px-2 py-1 rounded font-medium cursor-pointer transition-colors ${
+                        roleFilter === f.key
+                          ? 'bg-[var(--accent)] text-white'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -432,12 +547,14 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
                     <th className="py-2.5 px-3">Tài khoản</th>
                     <th className="py-2.5 px-3">Họ tên</th>
                     <th className="py-2.5 px-3">Vai trò</th>
+                    <th className="py-2.5 px-3">Mật khẩu</th>
                     <th className="py-2.5 px-3 text-center">Trạng thái</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]">
-                  {users.map((u) => {
+                  {filteredUsers.map((u) => {
                     const selected = u.id === selectedUserId;
+                    const isRevealed = Boolean(revealedPasswordIds[u.id]);
                     return (
                       <tr
                         key={u.id}
@@ -473,6 +590,40 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
                                 </span>
                               )}
                             </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
+                          {u.currentPassword ? (
+                            <div className="inline-flex items-center gap-1">
+                              <span className="font-mono text-[12px] text-[var(--text-primary)] min-w-[70px]">
+                                {isRevealed ? u.currentPassword : '••••••••'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRevealedPasswordIds((prev) => ({
+                                    ...prev,
+                                    [u.id]: !prev[u.id],
+                                  }))
+                                }
+                                title={isRevealed ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                                className="w-6 h-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                              >
+                                {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyUserPassword(u)}
+                                title="Sao chép mật khẩu"
+                                className="w-6 h-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                              >
+                                <Copy className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-[var(--text-muted)] italic">
+                              Chưa đồng bộ
+                            </span>
                           )}
                         </td>
                         <td className="py-2.5 px-3 text-center">
@@ -627,17 +778,79 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
                 </div>
               )}
 
+              {editingId && (
+                <div className="p-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
+                      <KeyRound className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      Mật khẩu hiện tại
+                    </span>
+                    {selectedUser?.currentPassword && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setShowFormCurrentPassword((v) => !v)}
+                          className="h-6 px-2 rounded text-[11px] font-medium bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {showFormCurrentPassword ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                          {showFormCurrentPassword ? 'Ẩn' : 'Xem'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => selectedUser && void handleCopyUserPassword(selectedUser)}
+                          className="h-6 px-2 rounded text-[11px] font-medium bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" /> Chép
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {selectedUser?.currentPassword ? (
+                    <div className="font-mono text-[13px] font-semibold text-[var(--text-primary)] px-2 py-1 rounded bg-[var(--bg-input)] border border-[var(--border)]">
+                      {showFormCurrentPassword ? selectedUser.currentPassword : '••••••••••••'}
+                    </div>
+                  ) : (
+                    <p className="text-[11.5px] text-[var(--text-muted)]">
+                      Tài khoản cũ chưa lưu bản sao mật khẩu cho Admin. Hãy đặt mật khẩu mới bên dưới để đồng bộ.
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
-                  {editingId ? 'Mật khẩu mới (để trống nếu giữ nguyên)' : 'Mật khẩu khởi tạo (>= 6 ký tự) *'}
+                  {editingId ? 'Đặt / Đổi mật khẩu mới (>= 6 ký tự)' : 'Mật khẩu khởi tạo (>= 6 ký tự) *'}
                 </label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] text-[var(--text-primary)] outline-none"
-                />
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      type={showFormNewPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={editingId ? 'Nhập mật khẩu mới nếu muốn đổi' : 'Ít nhất 6 ký tự'}
+                      className="w-full h-8.5 pl-2.5 pr-8 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] text-[var(--text-primary)] outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowFormNewPassword((v) => !v)}
+                      title={showFormNewPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {showFormNewPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  {editingId && (
+                    <button
+                      type="button"
+                      disabled={!password || changingPassword || savingUser}
+                      onClick={() => void handleChangePasswordQuick()}
+                      className="h-8.5 px-3 rounded-lg text-[12px] font-semibold bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--accent-text)] border border-[var(--border-strong)] inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 shrink-0"
+                    >
+                      {changingPassword ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+                      Đổi MK
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="pt-2 flex justify-end gap-2">

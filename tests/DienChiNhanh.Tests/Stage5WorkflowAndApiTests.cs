@@ -1076,6 +1076,108 @@ public sealed class Stage5WorkflowAndApiTests
         Assert.Equal(1, await verifyDb.Payments.CountAsync(p => p.InvoiceId == invoice.InvoiceId));
     }
 
+    [Fact]
+    public void PasswordProtector_RoundTripsWithUniqueNonce_AndReturnsNullOnInvalidPayload()
+    {
+        var cipher1 = DienChiNhanh.Core.Security.PasswordProtector.Protect("MatKhauTest@123");
+        var cipher2 = DienChiNhanh.Core.Security.PasswordProtector.Protect("MatKhauTest@123");
+
+        Assert.NotEqual(cipher1, cipher2);
+        Assert.Equal("MatKhauTest@123", DienChiNhanh.Core.Security.PasswordProtector.TryUnprotect(cipher1));
+        Assert.Equal("MatKhauTest@123", DienChiNhanh.Core.Security.PasswordProtector.TryUnprotect(cipher2));
+        Assert.Null(DienChiNhanh.Core.Security.PasswordProtector.TryUnprotect(null));
+        Assert.Null(DienChiNhanh.Core.Security.PasswordProtector.TryUnprotect("invalid-payload"));
+    }
+
+    [Fact]
+    public async Task AdminPasswordManagement_CanViewAndChangeCustomerAndStaffPasswords_NonAdminForbidden()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        await using var factory = CreateApiFactory(scope);
+
+        using var adminClient = factory.CreateClient();
+        var adminLoginRes = await adminClient.PostAsJsonAsync("/api/auth/login", new { username = "admin", password = "admin123" });
+        Assert.Equal(HttpStatusCode.OK, adminLoginRes.StatusCode);
+        var adminLoginPayload = await adminLoginRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var adminUserObj = adminLoginPayload.GetProperty("user");
+        Assert.True(
+            !adminUserObj.TryGetProperty("currentPassword", out var loginPwdProp) ||
+            loginPwdProp.ValueKind == JsonValueKind.Null);
+
+        var adminToken = adminLoginPayload.GetProperty("token").GetString()!;
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+        // 1. Admin xem được mật khẩu hiện tại của cả tài khoản khách hàng và nhân viên
+        var users = await adminClient.GetFromJsonAsync<List<UserDto>>("/api/users", JsonOptions);
+        Assert.NotNull(users);
+        var khUser = Assert.Single(users!, u => u.Username == "khachhang");
+        var staffUser = Assert.Single(users!, u => u.Username == "nvkd01");
+        Assert.Equal("123456", khUser.CurrentPassword);
+        Assert.Equal("123456", staffUser.CurrentPassword);
+        Assert.NotNull(khUser.CustomerId);
+
+        // 2. Admin tra cứu theo customerId cũng thấy mật khẩu của khách hàng
+        var byCust = await adminClient.GetFromJsonAsync<UserDto>($"/api/users/by-customer/{khUser.CustomerId}", JsonOptions);
+        Assert.NotNull(byCust);
+        Assert.Equal("khachhang", byCust!.Username);
+        Assert.Equal("123456", byCust.CurrentPassword);
+
+        // 3. Admin đổi mật khẩu khách hàng và mật khẩu nhân viên
+        var changeKhRes = await adminClient.PostAsJsonAsync(
+            $"/api/users/{khUser.Id}/password",
+            new ChangeUserPasswordRequest("KhachMoi@2026"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, changeKhRes.StatusCode);
+        var changedKh = await changeKhRes.Content.ReadFromJsonAsync<UserDto>(JsonOptions);
+        Assert.Equal("KhachMoi@2026", changedKh!.CurrentPassword);
+
+        var changeStaffRes = await adminClient.PostAsJsonAsync(
+            $"/api/users/{staffUser.Id}/password",
+            new ChangeUserPasswordRequest("NvkdMoi@2026"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, changeStaffRes.StatusCode);
+
+        // 4. Mật khẩu cũ không đăng nhập được, mật khẩu mới đăng nhập thành công
+        using var verifyClient = factory.CreateClient();
+        var oldPassLogin = await verifyClient.PostAsJsonAsync("/api/auth/login", new { username = "khachhang", password = "123456" });
+        Assert.Equal(HttpStatusCode.BadRequest, oldPassLogin.StatusCode);
+
+        var newPassLogin = await verifyClient.PostAsJsonAsync("/api/auth/login", new { username = "khachhang", password = "KhachMoi@2026" });
+        Assert.Equal(HttpStatusCode.OK, newPassLogin.StatusCode);
+        var khPayload = await newPassLogin.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var khToken = khPayload.GetProperty("token").GetString()!;
+
+        var newStaffLogin = await verifyClient.PostAsJsonAsync("/api/auth/login", new { username = "nvkd01", password = "NvkdMoi@2026" });
+        Assert.Equal(HttpStatusCode.OK, newStaffLogin.StatusCode);
+        var staffPayload = await newStaffLogin.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var staffToken = staffPayload.GetProperty("token").GetString()!;
+
+        // 5. Khách hàng và NVKD bị chặn 403 khi xem danh sách hoặc đổi mật khẩu
+        using var khClient = factory.CreateClient();
+        khClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", khToken);
+        Assert.Equal(HttpStatusCode.Forbidden, (await khClient.GetAsync("/api/users")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await khClient.GetAsync($"/api/users/by-customer/{khUser.CustomerId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await khClient.PostAsJsonAsync($"/api/users/{staffUser.Id}/password", new ChangeUserPasswordRequest("Hack@123"), JsonOptions)).StatusCode);
+
+        using var staffClient = factory.CreateClient();
+        staffClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", staffToken);
+        Assert.Equal(HttpStatusCode.Forbidden, (await staffClient.GetAsync("/api/users")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await staffClient.GetAsync($"/api/users/by-customer/{khUser.CustomerId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await staffClient.PostAsJsonAsync($"/api/users/{khUser.Id}/password", new ChangeUserPasswordRequest("Hack@123"), JsonOptions)).StatusCode);
+    }
+
+    [Fact]
+    public async Task PortalPage_IncludesCustomerSupportHotline_0346902527()
+    {
+        await using var scope = await SqlServerTestScope.CreateInitializedAsync();
+        await using var factory = CreateApiFactory(scope);
+        using var client = factory.CreateClient();
+
+        var html = await client.GetStringAsync("/portal");
+        Assert.Contains("0346 902 527", html);
+        Assert.Contains("tel:0346902527", html);
+    }
+
     private static WebApplicationFactory<Program> CreateApiFactory(SqlServerTestScope scope, string? sePayWebhookKey = null)
     {
         var dynamicFactory = (DynamicAppDbContextFactory)scope.ContextFactory;

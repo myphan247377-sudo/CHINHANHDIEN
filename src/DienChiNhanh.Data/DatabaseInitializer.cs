@@ -361,6 +361,7 @@ public static class DatabaseInitializer
                     Username = "admin",
                     FullName = "Quản trị viên hệ thống",
                     PasswordHash = PasswordHasher.HashPassword("admin123"),
+                    EncryptedPassword = PasswordProtector.Protect("admin123"),
                     Role = UserRole.Admin,
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
@@ -370,6 +371,7 @@ public static class DatabaseInitializer
                     Username = "giamdoc",
                     FullName = "Phạm Văn Giám Đốc",
                     PasswordHash = PasswordHasher.HashPassword("123456"),
+                    EncryptedPassword = PasswordProtector.Protect("123456"),
                     Role = UserRole.BranchDirector,
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
@@ -379,6 +381,7 @@ public static class DatabaseInitializer
                     Username = "nvkd01",
                     FullName = "Trần Thị Kinh Doanh",
                     PasswordHash = PasswordHasher.HashPassword("123456"),
+                    EncryptedPassword = PasswordProtector.Protect("123456"),
                     Role = UserRole.BillingClerk,
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
@@ -388,6 +391,7 @@ public static class DatabaseInitializer
                     Username = "ghidien",
                     FullName = "Nguyễn Văn Đo Đếm",
                     PasswordHash = PasswordHasher.HashPassword("123456"),
+                    EncryptedPassword = PasswordProtector.Protect("123456"),
                     Role = UserRole.MeterReader,
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
@@ -397,6 +401,7 @@ public static class DatabaseInitializer
                     Username = "thungan",
                     FullName = "Lê Minh Thu Ngân",
                     PasswordHash = PasswordHasher.HashPassword("123456"),
+                    EncryptedPassword = PasswordProtector.Protect("123456"),
                     Role = UserRole.Cashier,
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
@@ -406,11 +411,37 @@ public static class DatabaseInitializer
                     Username = "khachhang",
                     FullName = "Nguyễn Hoàng Nam",
                     PasswordHash = PasswordHasher.HashPassword("123456"),
+                    EncryptedPassword = PasswordProtector.Protect("123456"),
                     Role = UserRole.Customer,
                     CustomerId = firstCustomer?.Id,
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
                 });
+        }
+        else
+        {
+            var seedDefaultPasswords = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["admin"] = "admin123",
+                ["giamdoc"] = "123456",
+                ["nvkd01"] = "123456",
+                ["ghidien"] = "123456",
+                ["thungan"] = "123456",
+                ["khachhang"] = "123456"
+            };
+
+            var missingEncrypted = await db.AppUsers
+                .Where(u => u.EncryptedPassword == null || u.EncryptedPassword == string.Empty)
+                .ToListAsync(cancellationToken);
+
+            foreach (var existingUser in missingEncrypted)
+            {
+                if (seedDefaultPasswords.TryGetValue(existingUser.Username, out var defaultPwd) &&
+                    PasswordHasher.VerifyPassword(defaultPwd, existingUser.PasswordHash))
+                {
+                    existingUser.EncryptedPassword = PasswordProtector.Protect(defaultPwd);
+                }
+            }
         }
 
         if (db.ChangeTracker.HasChanges())

@@ -11,7 +11,8 @@ public sealed record UserDto(
     DateTime CreatedAt,
     int? CustomerId = null,
     string? CustomerCode = null,
-    string? CustomerName = null);
+    string? CustomerName = null,
+    string? CurrentPassword = null);
 
 public sealed record SaveUserRequest(
     int? Id,
@@ -20,6 +21,8 @@ public sealed record SaveUserRequest(
     UserRole Role,
     string? Password,
     int? CustomerId = null);
+
+public sealed record ChangeUserPasswordRequest(string NewPassword);
 
 public sealed record AuditLogDto(
     int Id,

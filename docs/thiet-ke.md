@@ -1,6 +1,6 @@
-# Thiết kế Kiến trúc, CSDL 21 Thực thể 3NF & Giao diện – Electricity bill ProMax (`DienChiNhanh v5.0.7`)
+# Thiết kế Kiến trúc, CSDL 21 Thực thể 3NF & Giao diện – Electricity bill ProMax (`DienChiNhanh v5.0.8`)
 
-Tài liệu thiết kế này đồng bộ kiến trúc của workspace `DienChiNhanh` (`.NET 10 LTS`, EF Core 10 Microsoft SQL Server, ASP.NET Core Web API, SignalR, React 19 + TypeScript + Tailwind CSS v4, WPF + WebView2) với thiết kế **21 thực thể 3NF, hệ thống RESTful API `/api/v1`, thuật toán tính tiền điện, xác thực SePay và giao diện chuẩn báo cáo `N1.docx` (`v5.0.7`)**.
+Tài liệu thiết kế này đồng bộ kiến trúc của workspace `DienChiNhanh` (`.NET 10 LTS`, EF Core 10 Microsoft SQL Server, ASP.NET Core Web API, SignalR, React 19 + TypeScript + Tailwind CSS v4, WPF + WebView2) với thiết kế **21 thực thể 3NF, hệ thống RESTful API `/api/v1`, thuật toán tính tiền điện, xác thực SePay và giao diện chuẩn báo cáo `N1.docx` (`v5.0.8`)**.
 
 ---
 
@@ -293,14 +293,15 @@ sequenceDiagram
 ## 6. Thiết kế Giao diện UI/UX & Mẫu Hóa đơn điện tử
 
 - **Bảng màu nhận diện EVN:** Xanh dương đậm `#0B3D91` (chủ đạo), Vàng cam năng lượng `#D97706` (cảnh báo phúc tra), Xanh ngọc `#0F766E` (hợp lệ/đã thu), Đỏ `#B91C1C` (quá hạn/cắt điện). Giữ tùy chọn chuyển đổi theme sẵn có cho người dùng Desktop.
-- **Bố cục các màn hình chính (8 mục RBAC trong WebUI `v5.0.7`):**
+- **Bố cục các màn hình chính (8 mục RBAC trong WebUI `v5.0.8`):**
   - `00. Tổng quan`: 4 thẻ KPI (Tổng KH, Sản lượng kỳ, Doanh thu, Tỷ lệ thu), biểu đồ cột nhiều kỳ, bảng cảnh báo ưu tiên (`±30%`, quá hạn `>15` ngày, đổi công tơ, mất tín hiệu AMR).
-  - `01. Khách hàng & công tơ`: Hồ sơ `PE0100xxxx`, CCCD/MST, TBA/Tuyến, $N_{\text{hộ}}$, bảng tỷ lệ đa mục đích `100%`, tạo đồng bộ tài khoản `Customer` gắn 1-1, đổi công tơ giữa kỳ, cảnh báo hạn kiểm định & xóa cascade an toàn.
+  - `01. Khách hàng & công tơ`: Hồ sơ `PE0100xxxx`, CCCD/MST, TBA/Tuyến, $N_{\text{hộ}}$, bảng tỷ lệ đa mục đích `100%`, tạo đồng bộ tài khoản `Customer` gắn 1-1 (riêng `Admin` có thể xem/sao chép/đổi mật khẩu ngay trên hồ sơ khách hàng), đổi công tơ giữa kỳ, cảnh báo hạn kiểm định & xóa cascade an toàn.
   - `02. Ghi điện theo kỳ`: Chọn tuyến/kỳ, nhập chỉ số tổng hoặc `BT/CĐ/TĐ`, đồng bộ AMR, **Quét ảnh OCR**, nhập CSV, danh sách cảnh báo `±30%` & Phiếu phúc tra bắt buộc duyệt trước khi tính tiền.
   - `03. Biểu giá bậc thang`: Quản lý QĐ `2892/QĐ-BCT`, `1279/QĐ-BCT`, VAT `8%`, mô phỏng tính thử, phê duyệt kích hoạt.
   - `04. Hóa đơn & thu tiền`: Tính nháp → Phát hành & xem trước/in HĐĐT, thanh toán trực tuyến **VietQR TPBank (`10007032005`)** + tự động xác thực **SePay** (polling 5 giây / kiểm tra ngay) cho tài khoản `Customer` và thu quầy.
   - `05. Nghiệp vụ ProMax`: Hợp đồng đa mục đích, đồng bộ AMR & phúc tra `±30%`, phát hành HĐĐT NĐ 123 (mã CQT, Retry `CHO_CAP_MA`), điều chỉnh/thay thế, VietQR + Webhook, đối soát sao kê & lệnh ngừng/tái lập điện (`>15` ngày / `<=24h`).
   - `06. Báo cáo đối chiếu`: Sản lượng, Doanh thu, **Thuế GTGT**, **Tuổi nợ quá hạn**, xuất CSV.
-  - `07. Tài khoản & Nhật ký`: 6 vai trò RBAC (gắn kết 1-1 khách hàng), **Cấu hình SePay** (API Token / Webhook Key / Test kết nối), tra cứu Audit Log JSON trước–sau.
+  - `07. Tài khoản & Nhật ký`: 6 vai trò RBAC (gắn kết 1-1 khách hàng), **xem/sao chép/đổi mật khẩu cho Admin** (tìm kiếm & lọc vai trò), **Cấu hình SePay** (API Token / Webhook Key / Test kết nối), tra cứu Audit Log JSON trước–sau.
+  - **Đăng nhập & Sidebar:** Đã bỏ điền nhanh tài khoản mẫu ở `LoginView` và hiển thị hotline hỗ trợ khách hàng **`0346 902 527`** ở màn hình đăng nhập, Sidebar và `/portal`.
   - **Cổng KH `/portal`:** Thẻ hóa đơn kỳ hiện tại, biểu đồ 6–12 tháng, tải PDF/XML, VietQR thanh toán, ước tính tiền điện 5 bậc, gửi khiếu nại/đăng ký cấp điện.
   - **Mẫu in HĐĐT A4 (`InvoicePrintPreviewWindow`):** Mẫu số/Ký hiệu `1C26TĐL`, Số HĐ 8 số, Mã CQT 32 ký tự, bảng kê chi tiết 5 bậc/3 giá, VAT `8%`, số tiền bằng chữ, khung Chữ ký số `Signature Valid` (GMT+7) và mã VietQR TPBank.

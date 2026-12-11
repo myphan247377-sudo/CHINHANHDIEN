@@ -462,6 +462,15 @@ public sealed class WebBridgeHandler
                     ? await _apiClient.GetUsersAsync()
                     : await _authService.GetAllUsersAsync();
 
+            case "users.getByCustomer":
+            {
+                RequireRoles(UserRole.Admin);
+                var customerId = GetInt(p, "customerId");
+                return IsApiMode
+                    ? await _apiClient.GetUserByCustomerAsync(customerId)
+                    : await _authService.GetUserByCustomerIdAsync(customerId);
+            }
+
             case "users.save":
             {
                 var actor = RequireRoles(UserRole.Admin);
@@ -479,6 +488,26 @@ public sealed class WebBridgeHandler
                     saved.Username,
                     $"{(req.Id.HasValue ? "Cập nhật" : "Tạo mới")} tài khoản '{saved.Username}' ({saved.FullName}) – vai trò {FormatRoleLabel(saved.Role)}.");
                 return saved;
+            }
+
+            case "users.changePassword":
+            {
+                var actor = RequireRoles(UserRole.Admin);
+                var userId = GetInt(p, "userId");
+                var newPassword = GetString(p, "newPassword") ?? string.Empty;
+                if (IsApiMode)
+                {
+                    return await _apiClient.ChangeUserPasswordAsync(userId, newPassword);
+                }
+
+                var updated = await _authService.ChangeUserPasswordAsync(userId, newPassword);
+                await LogActorAsync(
+                    actor,
+                    "User.ChangePassword",
+                    "AppUser",
+                    updated.Username,
+                    $"Quản trị viên đổi mật khẩu cho tài khoản '{updated.Username}' ({updated.FullName}).");
+                return updated;
             }
 
             case "users.setActive":
@@ -1683,7 +1712,7 @@ public sealed class WebBridgeHandler
     private object BuildAppInfo()
     {
         var version = Assembly.GetExecutingAssembly().GetName().Version;
-        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.7";
+        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.8";
         var current = _dbFactory.CurrentSettings;
         var isAdmin = _currentUser?.Role == UserRole.Admin;
 

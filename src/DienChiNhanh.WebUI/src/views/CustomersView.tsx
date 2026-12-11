@@ -14,6 +14,7 @@ import {
   KeyRound,
   Eye,
   EyeOff,
+  Copy,
 } from 'lucide-react';
 import { BridgeError, invoke } from '../lib/bridge';
 import { formatNumber, formatPeriod } from '../lib/format';
@@ -23,6 +24,7 @@ import {
   DeleteMeterResultDto,
   MeterReplacementDto,
   ToastItem,
+  UserDto,
   UserRole,
 } from '../lib/types';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -38,6 +40,7 @@ const YEARS = [2024, 2025, 2026, 2027, 2028, 2029];
 
 export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast }) => {
   const canEdit = userRole === 'Admin' || userRole === 'MeterReader' || userRole === 'BillingClerk';
+  const isAdmin = userRole === 'Admin';
 
   const [items, setItems] = useState<CustomerMeterDto[]>([]);
   const [replacements, setReplacements] = useState<MeterReplacementDto[]>([]);
@@ -65,6 +68,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
   const [accountPassword, setAccountPassword] = useState('');
   const [showAccountPassword, setShowAccountPassword] = useState(false);
   const [accountUsernameTouched, setAccountUsernameTouched] = useState(false);
+  const [linkedUserAccount, setLinkedUserAccount] = useState<UserDto | null>(null);
+  const [loadingLinkedAccount, setLoadingLinkedAccount] = useState(false);
+  const [showLinkedCurrentPassword, setShowLinkedCurrentPassword] = useState(false);
+  const [linkedNewPassword, setLinkedNewPassword] = useState('');
+  const [showLinkedNewPassword, setShowLinkedNewPassword] = useState(false);
+  const [changingLinkedPassword, setChangingLinkedPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [confirmToggleOpen, setConfirmToggleOpen] = useState(false);
@@ -88,6 +97,25 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
     }
   }, []);
 
+  const loadLinkedCustomerUser = useCallback(
+    async (customerId: number | null, hasLinked: boolean) => {
+      if (!isAdmin || !customerId || !hasLinked) {
+        setLinkedUserAccount(null);
+        return;
+      }
+      setLoadingLinkedAccount(true);
+      try {
+        const user = await invoke<UserDto | null>('users.getByCustomer', { customerId });
+        setLinkedUserAccount(user);
+      } catch {
+        setLinkedUserAccount(null);
+      } finally {
+        setLoadingLinkedAccount(false);
+      }
+    },
+    [isAdmin],
+  );
+
   const populateForm = useCallback(
     (item: CustomerMeterDto) => {
       setEditingCustomerId(item.customerId);
@@ -107,10 +135,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
       setAccountPassword('');
       setShowAccountPassword(false);
       setAccountUsernameTouched(false);
+      setShowLinkedCurrentPassword(false);
+      setLinkedNewPassword('');
+      setShowLinkedNewPassword(false);
       setFormError(null);
       void loadReplacements(item.customerId);
+      void loadLinkedCustomerUser(item.customerId, Boolean(item.linkedUsername));
     },
-    [loadReplacements],
+    [loadReplacements, loadLinkedCustomerUser],
   );
 
   const startNew = useCallback(() => {
@@ -132,6 +164,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
     setAccountPassword('');
     setShowAccountPassword(false);
     setAccountUsernameTouched(false);
+    setLinkedUserAccount(null);
+    setShowLinkedCurrentPassword(false);
+    setLinkedNewPassword('');
+    setShowLinkedNewPassword(false);
     setFormError(null);
     setReplacements([]);
   }, []);
@@ -274,6 +310,53 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
       onToast({ kind: 'error', message: msg });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleChangeLinkedPassword = async () => {
+    if (!isAdmin || !linkedUserAccount || changingLinkedPassword) return;
+    setFormError(null);
+    setChangingLinkedPassword(true);
+    try {
+      const updated = await invoke<UserDto>('users.changePassword', {
+        userId: linkedUserAccount.id,
+        newPassword: linkedNewPassword,
+      });
+      setLinkedUserAccount(updated);
+      setLinkedNewPassword('');
+      setShowLinkedCurrentPassword(true);
+      setShowLinkedNewPassword(false);
+      onToast({
+        kind: 'success',
+        message: `Đã đổi mật khẩu cho tài khoản khách hàng '${updated.username}'.`,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof BridgeError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Không thể đổi mật khẩu khách hàng.';
+      setFormError(msg);
+      onToast({ kind: 'error', message: msg });
+    } finally {
+      setChangingLinkedPassword(false);
+    }
+  };
+
+  const handleCopyLinkedPassword = async () => {
+    if (!linkedUserAccount?.currentPassword) return;
+    try {
+      await navigator.clipboard.writeText(linkedUserAccount.currentPassword);
+      onToast({
+        kind: 'success',
+        message: `Đã sao chép mật khẩu tài khoản '${linkedUserAccount.username}'.`,
+      });
+    } catch {
+      onToast({
+        kind: 'info',
+        message: `Mật khẩu '${linkedUserAccount.username}': ${linkedUserAccount.currentPassword}`,
+      });
     }
   };
 
@@ -723,7 +806,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
               </div>
 
               {editingCustomerId && linkedUsername ? (
-                <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] text-[12px] flex items-center justify-between gap-2">
+                <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] text-[12px] space-y-2.5">
                   <div>
                     <div className="text-[var(--text-secondary)]">
                       Tài khoản đang gắn:{' '}
@@ -731,10 +814,94 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
                         @{linkedUsername}
                       </span>
                     </div>
-                    <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Khách hàng dùng tài khoản này để đăng nhập xem hóa đơn. Đổi mật khẩu hoặc khóa tài khoản tại mục 07 · Quản trị tài khoản.
-                    </div>
+                    {!isAdmin && (
+                      <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        Khách hàng dùng tài khoản này để đăng nhập xem hóa đơn. Liên hệ Quản trị viên nếu cần xem hoặc đổi mật khẩu.
+                      </div>
+                    )}
                   </div>
+
+                  {isAdmin && (
+                    <div className="pt-2 border-t border-[var(--border)] space-y-2">
+                      {loadingLinkedAccount ? (
+                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang tải thông tin mật khẩu...
+                        </div>
+                      ) : linkedUserAccount ? (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-[var(--text-secondary)]">
+                              Mật khẩu hiện tại:
+                            </span>
+                            {linkedUserAccount.currentPassword ? (
+                              <div className="inline-flex items-center gap-1">
+                                <span className="font-mono font-semibold text-[12px] text-[var(--text-primary)] px-2 py-0.5 rounded bg-[var(--bg-input)] border border-[var(--border)]">
+                                  {showLinkedCurrentPassword ? linkedUserAccount.currentPassword : '••••••••'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowLinkedCurrentPassword((v) => !v)}
+                                  title={showLinkedCurrentPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                                  className="w-6.5 h-6.5 rounded flex items-center justify-center bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)] cursor-pointer"
+                                >
+                                  {showLinkedCurrentPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyLinkedPassword()}
+                                  title="Sao chép mật khẩu"
+                                  className="w-6.5 h-6.5 rounded flex items-center justify-center bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)] cursor-pointer"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] italic text-[var(--text-muted)]">
+                                Chưa đồng bộ (đặt mới bên dưới)
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <div className="relative flex-1">
+                              <input
+                                type={showLinkedNewPassword ? 'text' : 'password'}
+                                value={linkedNewPassword}
+                                onChange={(e) => setLinkedNewPassword(e.target.value)}
+                                placeholder="Nhập mật khẩu mới (>= 6 ký tự)"
+                                className="w-full h-8 pl-2.5 pr-8 rounded-md bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[12.5px] text-[var(--text-primary)] outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowLinkedNewPassword((v) => !v)}
+                                title={showLinkedNewPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                {showLinkedNewPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!linkedNewPassword || changingLinkedPassword}
+                              onClick={() => void handleChangeLinkedPassword()}
+                              className="h-8 px-2.5 rounded-md text-[11.5px] font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 shrink-0"
+                            >
+                              {changingLinkedPassword ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <KeyRound className="w-3.5 h-3.5" />
+                              )}
+                              Đổi mật khẩu
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          Không tìm thấy bản ghi tài khoản liên kết.
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2">

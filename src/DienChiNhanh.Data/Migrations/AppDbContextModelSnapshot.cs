@@ -36,6 +36,10 @@ namespace DienChiNhanh.Data.Migrations
                     b.Property<int?>("CustomerId")
                         .HasColumnType("int");
 
+                    b.Property<string>("EncryptedPassword")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
                     b.Property<int>("FailedLoginCount")
                         .HasColumnType("int");
 

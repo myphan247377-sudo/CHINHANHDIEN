@@ -105,6 +105,10 @@ public sealed class AuthService
 
         user.FailedLoginCount = 0;
         user.LockoutEndUtc = null;
+        if (string.IsNullOrWhiteSpace(user.EncryptedPassword))
+        {
+            user.EncryptedPassword = PasswordProtector.Protect(password);
+        }
         user.RefreshToken = refreshToken;
         user.RefreshTokenExpiryUtc = refreshExpiry;
         await db.SaveChangesAsync(cancellationToken);
@@ -160,7 +164,20 @@ public sealed class AuthService
             .ThenBy(u => u.Username)
             .ToListAsync(cancellationToken);
 
-        return users.Select(MapDto).ToList();
+        return users.Select(u => MapDto(u, includePassword: true)).ToList();
+    }
+
+    public async Task<UserDto?> GetUserByCustomerIdAsync(
+        int customerId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var user = await db.AppUsers
+            .AsNoTracking()
+            .Include(u => u.Customer)
+            .FirstOrDefaultAsync(u => u.Role == UserRole.Customer && u.CustomerId == customerId, cancellationToken);
+
+        return user is null ? null : MapDto(user, includePassword: true);
     }
 
     public async Task<UserDto> SaveUserAsync(
@@ -263,6 +280,9 @@ public sealed class AuthService
                 }
 
                 entity.PasswordHash = PasswordHasher.HashPassword(request.Password);
+                entity.EncryptedPassword = PasswordProtector.Protect(request.Password);
+                entity.FailedLoginCount = 0;
+                entity.LockoutEndUtc = null;
             }
         }
         else
@@ -277,6 +297,7 @@ public sealed class AuthService
                 Username = username,
                 FullName = fullName,
                 PasswordHash = PasswordHasher.HashPassword(request.Password),
+                EncryptedPassword = PasswordProtector.Protect(request.Password),
                 Role = request.Role,
                 CustomerId = linkedCustomer?.Id,
                 Customer = linkedCustomer,
@@ -287,7 +308,32 @@ public sealed class AuthService
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        return MapDto(entity);
+        return MapDto(entity, includePassword: true);
+    }
+
+    public async Task<UserDto> ChangeUserPasswordAsync(
+        int userId,
+        string newPassword,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
+        {
+            throw new DomainValidationException("Mật khẩu mới phải có ít nhất 6 ký tự.", "NewPassword");
+        }
+
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var user = await db.AppUsers
+            .Include(u => u.Customer)
+            .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken)
+            ?? throw new DomainValidationException("Không tìm thấy tài khoản cần đổi mật khẩu.");
+
+        user.PasswordHash = PasswordHasher.HashPassword(newPassword);
+        user.EncryptedPassword = PasswordProtector.Protect(newPassword);
+        user.FailedLoginCount = 0;
+        user.LockoutEndUtc = null;
+
+        await db.SaveChangesAsync(cancellationToken);
+        return MapDto(user, includePassword: true);
     }
 
     public async Task SetUserActiveAsync(
@@ -367,7 +413,7 @@ public sealed class AuthService
             .Replace('/', '_')
             .TrimEnd('=');
 
-    private static UserDto MapDto(AppUser user) =>
+    private static UserDto MapDto(AppUser user, bool includePassword = false) =>
         new(
             Id: user.Id,
             Username: user.Username,
@@ -377,5 +423,6 @@ public sealed class AuthService
             CreatedAt: user.CreatedAt,
             CustomerId: user.CustomerId,
             CustomerCode: user.Customer?.Code,
-            CustomerName: user.Customer?.FullName);
+            CustomerName: user.Customer?.FullName,
+            CurrentPassword: includePassword ? PasswordProtector.TryUnprotect(user.EncryptedPassword) : null);
 }

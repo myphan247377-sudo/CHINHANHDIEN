@@ -390,6 +390,7 @@ public sealed class AppDbContext : DbContext
             entity.Property(x => x.Username).HasMaxLength(50).IsRequired();
             entity.Property(x => x.FullName).HasMaxLength(120).IsRequired();
             entity.Property(x => x.PasswordHash).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.EncryptedPassword).HasMaxLength(300);
             entity.Property(x => x.RefreshToken).HasMaxLength(128);
             entity.HasIndex(x => x.Username).IsUnique();
 
