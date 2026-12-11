@@ -218,6 +218,7 @@ public sealed class ReadingService
         }
 
         int oldIndex;
+        int? prevConsumption = null;
         var carryoverKwh = 0;
 
         if (cmp == 0)
@@ -252,6 +253,7 @@ public sealed class ReadingService
             }
 
             oldIndex = prevReading.NewIndex;
+            prevConsumption = prevReading.ConsumptionKwh;
         }
 
         if (newIndex < oldIndex)
@@ -261,11 +263,26 @@ public sealed class ReadingService
                 "NewIndex");
         }
 
-        var consumption = (newIndex - oldIndex) + carryoverKwh;
+        var consumption = TariffCalculator.CalculateConsumption(
+            oldIndex,
+            newIndex,
+            meter.DialDigits,
+            meter.Multiplier,
+            isRollover: false) + carryoverKwh;
+
+        var (approvalStatus, deviationPct, anomalyReason) =
+            InspectionService.EvaluateAnomaly(consumption, prevConsumption);
 
         if (period is null)
         {
-            period = new BillingPeriod { Year = year, Month = month };
+            var startDate = new DateOnly(year, month, 1);
+            period = new BillingPeriod
+            {
+                Year = year,
+                Month = month,
+                FromDate = startDate,
+                ToDate = startDate.AddMonths(1).AddDays(-1)
+            };
             db.BillingPeriods.Add(period);
             await db.SaveChangesAsync(cancellationToken);
         }
@@ -281,6 +298,9 @@ public sealed class ReadingService
                 CarryoverKwh = carryoverKwh,
                 ConsumptionKwh = consumption,
                 Status = ReadingStatus.Draft,
+                ApprovalStatus = approvalStatus,
+                DeviationPercent = deviationPct,
+                AnomalyReason = anomalyReason,
                 UpdatedAt = DateTime.UtcNow
             };
             db.MeterReadings.Add(existingReading);
@@ -291,6 +311,11 @@ public sealed class ReadingService
             existingReading.NewIndex = newIndex;
             existingReading.CarryoverKwh = carryoverKwh;
             existingReading.ConsumptionKwh = consumption;
+            existingReading.ApprovalStatus = approvalStatus;
+            existingReading.DeviationPercent = deviationPct;
+            existingReading.AnomalyReason = anomalyReason;
+            existingReading.ApprovedBy = string.Empty;
+            existingReading.ApprovedAt = null;
             existingReading.UpdatedAt = DateTime.UtcNow;
         }
 

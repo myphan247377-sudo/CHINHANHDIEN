@@ -13,7 +13,7 @@ Lệnh này biên dịch `DienChiNhanh.WebUI`, chạy bộ kiểm thử xUnit tr
 - `DienChiNhanh-win-Setup.exe`: Bộ cài đặt Windows qua Velopack (tự tạo khi máy có `vpk` hoặc trên GitHub Actions).
 - `SHA256SUMS.txt`: Bảng băm SHA-256 kiểm tra toàn vẹn tệp tải về.
 
-> **Hiện trạng phát hành:** Mã nguồn hiện tại là **`v5.0.9`** (đồng bộ hoàn chỉnh theo `N1.docx`, đã đóng gói sẵn cấu hình kết nối mặc định, thanh toán VietQR TPBank + xác thực SePay tự động, hotline hỗ trợ `0346 902 527`, Admin xem/đổi mật khẩu tài khoản, tự động lập & xuất Hợp đồng DOCX/DOC/PDF/Điện tử, `88/88` bài kiểm thử xanh trên SQL Server `.\SQLEXPRESS`).
+> **Hiện trạng phát hành:** Mã nguồn hiện tại là **`v5.0.9`** (đồng bộ hoàn chỉnh theo `N1.docx`, đã đóng gói sẵn cấu hình kết nối mặc định, thanh toán VietQR TPBank + xác thực SePay tự động, hotline hỗ trợ `0346 902 527`, Admin xem/đổi mật khẩu tài khoản, tự động lập & xuất Hợp đồng DOCX/DOC/PDF/Điện tử, sửa 4 lỗi logic nghiệp vụ, `92/92` bài kiểm thử xanh trên SQL Server `.\SQLEXPRESS`).
 
 ---
 

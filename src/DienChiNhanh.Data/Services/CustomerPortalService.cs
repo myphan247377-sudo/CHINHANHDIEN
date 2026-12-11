@@ -43,9 +43,13 @@ public sealed class CustomerPortalService
             .AsNoTracking()
             .Include(i => i.Lines)
             .Include(i => i.Payment)
-            .Where(i => i.CustomerCodeSnapshot.ToUpper() == code && i.InvoiceKind == InvoiceKind.Original)
+            .Where(i => i.CustomerCodeSnapshot.ToUpper() == code &&
+                        i.InvoiceStatus != InvoiceStatus.Draft &&
+                        i.InvoiceStatus != InvoiceStatus.PendingTaxCode &&
+                        i.InvoiceStatus != InvoiceStatus.Adjusted)
             .OrderByDescending(i => i.PeriodYear)
             .ThenByDescending(i => i.PeriodMonth)
+            .ThenByDescending(i => i.IssuedAt)
             .Take(12)
             .ToListAsync(cancellationToken);
 

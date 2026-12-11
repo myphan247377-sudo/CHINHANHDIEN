@@ -9,8 +9,8 @@
 | Lệnh đã chạy (`.NET 10.0.404` + `.\SQLEXPRESS`) | Kết quả quan sát thực tế |
 |---|---|
 | `npm run build` (`tsc -b && vite build` tại `DienChiNhanh.WebUI`) | Thoát mã `0`, sinh `src/DienChiNhanh.Desktop/Assets/webui/index.html` (`605.97 kB`, `gzip: 146.14 kB`, `3.11 s`) |
-| `dotnet build DienChiNhanh.sln -c Release` | `Build succeeded. 0 Error(s), 4 Warning(s)` *(chỉ gồm cảnh báo NuGet `NU1903` ở gói trung gian `Microsoft.Bcl.Cryptography 10.0.2`)* (`4.76 s`) |
-| `dotnet test DienChiNhanh.sln -c Release --no-build --verbosity minimal` | **`Total: 88, Passed: 88, Failed: 0, Skipped: 0`** (`35 s`) |
+| `dotnet build DienChiNhanh.sln -c Release` | `Build succeeded. 0 Error(s), 4 Warning(s)` *(chỉ gồm cảnh báo NuGet `NU1903` ở gói trung gian `Microsoft.Bcl.Cryptography 10.0.2`)* (`8.76 s`) |
+| `dotnet test DienChiNhanh.sln -c Release --no-build --verbosity minimal` | **`Total: 92, Passed: 92, Failed: 0, Skipped: 0`** (`35 s`) |
 | Kiểm tra CSDL test tạm sau chạy (`sqlcmd -S ".\SQLEXPRESS" -E`) | `(0 rows affected)` – không còn tồn đọng `DienChiNhanh_Test_*` |
 
 ### 1.1. Các hạng mục bổ sung & nâng cấp sau mốc `v5.0.0` (`v5.0.1` → `v5.0.9`)
@@ -21,7 +21,7 @@
 - **`v5.0.6`:** Tích hợp **tự động xác thực giao dịch ngân hàng qua SePay** (`SePayConfig`, `SePayVerificationService`) hỗ trợ cả **SePay API polling** (`POST /api/v1/payments/verify-sepay`) và **SePay Webhook** (`POST /api/v1/payments/sepay-webhook`, header `Authorization: Apikey ...`), tự gạch nợ idempotent (`SEPAY-...`), hủy lệnh cắt điện chờ xử lý, phát lệnh tái lập cấp điện và tab **Cấu hình SePay** cho `Admin`.
 - **`v5.0.7`:** Đồng bộ toàn bộ tài liệu dự án (`README.md`, `AGENTS.md`, `BAT-DAU.md`, `PROMPT-TRIEN-KHAI.md`, `docs/*.md`, `wpf-desktop/SKILL.md`), cập nhật chuỗi phiên bản & thông báo OCR trong mã nguồn, build lại `WebUI` nhúng và phát hành tag `v5.0.7`.
 - **`v5.0.8`:** Bỏ phần **Điền nhanh tài khoản mẫu** ở `LoginView`; thêm hotline hỗ trợ khách hàng **`0346 902 527`** trên `LoginView`, `Sidebar` và `/portal`; bổ sung `PasswordProtector` (AES-256-GCM) + cột `AppUsers.EncryptedPassword` (migration `AddEncryptedPasswordToAppUser`) cho phép riêng **Admin xem, sao chép và đổi mật khẩu** của cả khách hàng lẫn các tài khoản khác tại `AdminView` và `CustomersView` (chặn `403` với các vai trò khác, không trả mật khẩu khi đăng nhập).
-- **`v5.0.9`:** Tự động khởi tạo `ElectricityContract` (`ContractPurpose = 100%`) ngay khi đăng ký khách hàng mới (kèm CCCD/MST, SĐT, Email, Số hộ dùng chung); bổ sung bộ sinh tài liệu thuần .NET `ContractDocumentGenerator`, xuất Word `.docx` (OOXML) / `.doc`, xuất `.pdf` khổ A4 qua `WebView2.PrintToPdfAsync`, xuất **Hợp đồng điện tử** (`.html` kèm chữ ký số SHA-256 + QR SVG và `.xml`), 5 endpoint REST `/api/v1/contracts/{customerId}/*`, hộp thoại `ContractExportModal` tự bật khi tạo khách hàng mới và nút **Hợp đồng của tôi** cho tài khoản `Customer` (`88/88` tests xanh).
+- **`v5.0.9`:** Tự động khởi tạo `ElectricityContract` (`ContractPurpose = 100%`) ngay khi đăng ký khách hàng mới (kèm CCCD/MST, SĐT, Email, Số hộ dùng chung); bổ sung bộ sinh tài liệu thuần .NET `ContractDocumentGenerator`, xuất Word `.docx` (OOXML) / `.doc`, xuất `.pdf` khổ A4 qua `WebView2.PrintToPdfAsync`, xuất **Hợp đồng điện tử** (`.html` kèm chữ ký số SHA-256 + QR SVG và `.xml`), 5 endpoint REST `/api/v1/contracts/{customerId}/*`, hộp thoại `ContractExportModal` tự bật khi tạo khách hàng mới và nút **Hợp đồng của tôi** cho tài khoản `Customer`; đồng thời sửa 4 lỗi logic (`InvoiceService` tính đủ $N_{\text{hộ}}$/đa mục đích/3 giá, `ReadingService` áp `HSN` & cảnh báo `±30%`/`0 kWh`, lọc `Draft`/`PendingTaxCode`/`Adjusted` khỏi `/portal` & `/api/public/lookup`, và chặn tài khoản `Customer` xem nháp trong `InvoiceService`) (`92/92` tests xanh).
 
 ---
 

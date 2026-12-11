@@ -17,7 +17,7 @@ Hệ thống đã hoàn tất đồng bộ Giai đoạn 5 (`v5.0.0`) theo báo c
 | **Nghiệp vụ tính tiền** | Hàm thuần `TariffCalculator` (`decimal` 128-bit, `MidpointRounding.AwayFromZero`) đáp ứng đủ **5 tình huống đặc biệt**: quay vòng $10^k$ + `HSN`, thay công tơ giữa kỳ (`CarryoverKwh`), đa hộ dùng chung $N_{\text{hộ}}$, Pro-rata & tách kỳ đổi giá, đa mục đích (tổng `= 100%`), truy thu/thoái hoàn |
 | **Phân quyền RBAC & Cô lập** | **6 vai trò** (`E1`–`E6`: `Customer`, `MeterReader`, `BillingClerk`, `Cashier`, `BranchDirector`, `Admin`), khóa tạm 15 phút sau 5 lần sai (`HTTP 423`), JWT + Refresh Token, tài khoản `Customer` gắn 1-1 với hộ đang cấp điện & cô lập dữ liệu cá nhân (`onlyCustomerId`), chỉ `Admin` mới xem/sửa cấu hình SQL Server và xem/đổi mật khẩu tài khoản (`PasswordProtector` AES-GCM) |
 | **Luồng & Tích hợp (`v5.0.9`)** | API chuẩn `/api/...` & `/api/v1/...`, SignalR `/hubs/branch`, `RowVersion` (`HTTP 409`), OCR ảnh công tơ (`MeterOcrService`), cảnh báo `±30%` + Phúc tra chặn tính tiền, HĐĐT NĐ 123 + XML + `MaCQT` (`CHO_CAP_MA` + Retry), Cổng khách hàng `/portal`, **VietQR động TPBank (`10007032005`)** + **tự động xác thực giao dịch qua SePay API polling / Webhook** + hủy cắt điện & tái lập tức thì, hotline hỗ trợ khách hàng `0346 902 527`, **tự động lập & xuất Hợp đồng mua bán điện (`.docx`/`.doc`/`.pdf` & Hợp đồng điện tử `.html`/`.xml`)** khi đăng ký khách hàng mới, **Auto-update 1-Click** từ `myphan247377-sudo/CHINHANHDIEN` (đã loại bỏ chức năng Trợ lý AI Insights từ `v5.0.5` và phần điền nhanh tài khoản mẫu ở màn hình đăng nhập từ `v5.0.8`) |
-| **Kiểm thử xUnit** | **`88/88` tests** xanh trên SQL Server thật (bao gồm bộ `20 Test Cases` `TC01`–`TC20`, 5 ví dụ kiểm chứng `VD1`–`VD5`, kiểm thử RBAC, RowVersion, xóa cascade, SePay, OCR, quản lý mật khẩu Admin & xuất Hợp đồng DOCX/DOC/HTML/XML) |
+| **Kiểm thử xUnit** | **`92/92` tests** xanh trên SQL Server thật (bao gồm bộ `20 Test Cases` `TC01`–`TC20`, 5 ví dụ kiểm chứng `VD1`–`VD5`, kiểm thử RBAC, RowVersion, xóa cascade, SePay, OCR, quản lý mật khẩu Admin, xuất Hợp đồng DOCX/DOC/HTML/XML & 4 test hồi quy sửa lỗi logic) |
 
 ---
 
@@ -28,7 +28,7 @@ Hệ thống đã hoàn tất đồng bộ Giai đoạn 5 (`v5.0.0`) theo báo c
 - `src/DienChiNhanh.Api`: Máy chủ **ASP.NET Core Web API (`net10.0`, `v5.0.9`)** – JWT Bearer + Refresh Token, RBAC 6 vai trò, lockout `423`, SignalR (`/hubs/branch`), `HTTP 409` qua `RowVersion`, OCR công tơ (`/api/ai/ocr-meter`), quản lý/đổi mật khẩu `AdminOnly` (`/api/users/by-customer/{customerId}`, `/api/users/{userId}/password`), trọn bộ `/api/v1/...` (hợp đồng & xuất DOC/DOCX/HĐĐT điện tử, AMR, phúc tra, HĐĐT/CQT, VietQR Webhook, SePay polling/webhook/settings, cắt/đóng điện, báo cáo VAT & tuổi nợ) và cổng web `/portal` (kèm hotline hỗ trợ `0346 902 527`).
 - `src/DienChiNhanh.WebUI`: Giao diện **React 19 + TypeScript + Tailwind CSS v4**, đóng gói đơn tệp `index.html` nhúng vào `.exe`, chạy song song `DirectSql` / `ApiServer + SignalR`, gồm 8 màn hình chính (`DashboardView`, `CustomersView`, `ReadingsView`, `TariffsView`, `InvoicesView`, `Stage5OperationsView`, `ReportsView`, `AdminView` có tab cấu hình SePay và xem/đổi mật khẩu tài khoản) cùng bộ theme tùy chỉnh, xuất Hợp đồng DOCX/DOC/PDF/Điện tử (`ContractExportModal`), hotline hỗ trợ `0346 902 527` và thanh toán VietQR + SePay.
 - `src/DienChiNhanh.Desktop`: Ứng dụng **WPF + WebView2 (`net10.0-windows`, `v5.0.9`)**, tích hợp cấu hình SQL Server (Admin-only), tự động cập nhật 1-click kèm `SHA256SUMS.txt`, xuất PDF trực tiếp (`ContractPdfExporter`) và xem trước bản in A4 chuẩn NĐ 123 (`InvoicePrintPreviewWindow`, `ContractPrintPreviewWindow`).
-- `tests/DienChiNhanh.Tests`: 88 bài kiểm thử xUnit chạy trên **Microsoft SQL Server** thật (`SqlServerTestScope`).
+- `tests/DienChiNhanh.Tests`: 92 bài kiểm thử xUnit chạy trên **Microsoft SQL Server** thật (`SqlServerTestScope`).
 
 ---
 
@@ -47,7 +47,7 @@ Hệ thống đã hoàn tất đồng bộ Giai đoạn 5 (`v5.0.0`) theo báo c
 ## 4. Lệnh chạy, kiểm thử và đóng gói (`v5.0.9`)
 
 ```powershell
-# Khôi phục, build và chạy bộ kiểm thử (88 tests trên SQL Server thật)
+# Khôi phục, build và chạy bộ kiểm thử (92 tests trên SQL Server thật)
 dotnet restore DienChiNhanh.sln
 dotnet build DienChiNhanh.sln -c Release
 dotnet test DienChiNhanh.sln -c Release --no-build --verbosity normal

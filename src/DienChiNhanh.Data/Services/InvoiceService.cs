@@ -30,6 +30,8 @@ public sealed class InvoiceService
                 .ThenInclude(m => m.Customer)
             .Include(r => r.Meter)
                 .ThenInclude(m => m.Contract)
+                    .ThenInclude(c => c!.Purposes)
+                        .ThenInclude(p => p.TariffGroup)
             .Include(r => r.BillingPeriod)
             .FirstOrDefaultAsync(r => r.Id == readingId, cancellationToken)
             ?? throw new DomainValidationException("Không tìm thấy bản ghi chỉ số để xem trước hóa đơn.");
@@ -37,6 +39,11 @@ public sealed class InvoiceService
         if (onlyCustomerId.HasValue && reading.Meter.CustomerId != onlyCustomerId.Value)
         {
             throw new DomainValidationException("Bạn chỉ có quyền xem hóa đơn thuộc hộ khách hàng của mình.", "CustomerId");
+        }
+
+        if (onlyCustomerId.HasValue)
+        {
+            throw new DomainValidationException("Hóa đơn kỳ này đang ở trạng thái nháp, chưa phát hành chính thức.", "InvoiceStatus");
         }
 
         if (reading.ApprovalStatus == ReadingApprovalStatus.AnomalyWarning)
@@ -47,15 +54,7 @@ public sealed class InvoiceService
         }
 
         var customerType = reading.Meter.Customer.CustomerType;
-        var tariff = await FindApplicableTariffAsync(
-            db,
-            reading.BillingPeriod.Year,
-            reading.BillingPeriod.Month,
-            customerType,
-            cancellationToken);
-
-        var tariffSpec = ToTariffSpec(tariff, customerType);
-        var calculation = TariffCalculator.Calculate(reading.ConsumptionKwh, tariffSpec);
+        var (tariff, calculation) = await CalculateForReadingAsync(db, reading, cancellationToken);
 
         return new InvoicePreviewDto(
             ReadingId: reading.Id,
@@ -146,6 +145,8 @@ public sealed class InvoiceService
                     .ThenInclude(m => m.Customer)
                 .Include(r => r.Meter)
                     .ThenInclude(m => m.Contract)
+                        .ThenInclude(c => c!.Purposes)
+                            .ThenInclude(p => p.TariffGroup)
                 .Include(r => r.BillingPeriod)
                 .FirstOrDefaultAsync(r => r.Id == readingId, cancellationToken)
                 ?? throw new DomainValidationException("Không tìm thấy bản ghi chỉ số để phát hành hóa đơn.");
@@ -174,14 +175,7 @@ public sealed class InvoiceService
             }
 
             var customerType = reading.Meter.Customer.CustomerType;
-            var tariff = await FindApplicableTariffAsync(
-                db,
-                reading.BillingPeriod.Year,
-                reading.BillingPeriod.Month,
-                customerType,
-                cancellationToken);
-
-            var calculation = TariffCalculator.Calculate(reading.ConsumptionKwh, ToTariffSpec(tariff, customerType));
+            var (tariff, calculation) = await CalculateForReadingAsync(db, reading, cancellationToken);
             var issuedAt = DateTime.Now;
             var invoiceNumber = await GenerateNextInvoiceNumberAsync(
                 db,
@@ -312,6 +306,15 @@ public sealed class InvoiceService
         foreach (var r in readings)
         {
             var inv = r.Invoice;
+            if (onlyCustomerId.HasValue &&
+                (inv is null ||
+                 inv.InvoiceStatus == InvoiceStatus.Draft ||
+                 inv.InvoiceStatus == InvoiceStatus.PendingTaxCode ||
+                 inv.InvoiceStatus == InvoiceStatus.Adjusted))
+            {
+                continue;
+            }
+
             var code = inv?.CustomerCodeSnapshot ?? r.Meter.Customer.Code;
             var name = inv?.CustomerNameSnapshot ?? r.Meter.Customer.FullName;
             var serial = inv?.MeterSerialSnapshot ?? r.Meter.SerialNumber;
@@ -390,7 +393,214 @@ public sealed class InvoiceService
             throw new DomainValidationException("Bạn chỉ có quyền xem hóa đơn thuộc hộ khách hàng của mình.", "CustomerId");
         }
 
+        if (onlyCustomerId.HasValue &&
+            (invoice.InvoiceStatus == InvoiceStatus.Draft || invoice.InvoiceStatus == InvoiceStatus.PendingTaxCode))
+        {
+            return null;
+        }
+
         return MapDetail(invoice, invoice.Payment);
+    }
+
+    private static async Task<(TariffVersion Tariff, BillingCalculationResult Calculation)> CalculateForReadingAsync(
+        AppDbContext db,
+        MeterReading reading,
+        CancellationToken cancellationToken)
+    {
+        var year = reading.BillingPeriod.Year;
+        var month = reading.BillingPeriod.Month;
+        var customerType = reading.Meter.Customer.CustomerType;
+        var tariff = await FindApplicableTariffAsync(db, year, month, customerType, cancellationToken);
+
+        var contract = reading.Meter.Contract;
+        var householdCount = Math.Max(1, contract?.HouseholdCount ?? 1);
+        var voltage = contract?.VoltageLevel ?? VoltageLevel.Low;
+        var purposes = contract?.Purposes.Where(p => p.TariffGroup is not null).ToList() ?? [];
+        var vatPercent = tariff.VatBasisPoints / 100m;
+
+        if (purposes.Count == 0)
+        {
+            if (customerType == CustomerType.Household)
+            {
+                var rules = BuildTierRules(tariff, groupId: null, fallbackCode: "SH");
+                var res = TariffCalculator.CalculateResidentialTiered(
+                    reading.ConsumptionKwh,
+                    rules,
+                    householdCount,
+                    dayRatio: 1.0m,
+                    vatPercent: vatPercent);
+                return (tariff, res);
+            }
+
+            return (tariff, TariffCalculator.Calculate(reading.ConsumptionKwh, ToTariffSpec(tariff, customerType)));
+        }
+
+        // Tương thích ngược: biểu giá Kinh doanh bậc thang tự tạo qua TariffService.SaveAsync
+        if (purposes.Count == 1 &&
+            customerType == CustomerType.Business &&
+            tariff.CustomerType == CustomerType.Business)
+        {
+            var singleGroupId = purposes[0].TariffGroupId;
+            var matchedTiers = tariff.Tiers
+                .Where(t => t.TariffGroupId is null || t.TariffGroupId == singleGroupId)
+                .ToList();
+            if (matchedTiers.Count > 1 && matchedTiers.All(t => t.TimeSlot == TariffTimeSlot.TieredOrFlat))
+            {
+                return (tariff, TariffCalculator.Calculate(reading.ConsumptionKwh, ToTariffSpec(tariff, customerType)));
+            }
+        }
+
+        var periodStart = PeriodHelper.GetPeriodStartDate(year, month);
+        var allApplicableTariffs = await db.TariffVersions
+            .AsNoTracking()
+            .Include(v => v.Tiers)
+                .ThenInclude(t => t.TariffGroup)
+            .Where(v => v.EffectiveFrom <= periodStart)
+            .OrderByDescending(v => v.EffectiveFrom)
+            .ThenByDescending(v => v.Id)
+            .ToListAsync(cancellationToken);
+
+        var allocations = new List<PurposeTariffAllocation>(purposes.Count);
+        foreach (var p in purposes)
+        {
+            var grp = p.TariffGroup;
+            var groupTiers = tariff.Tiers.Where(t => t.TariffGroupId == p.TariffGroupId).ToList();
+            var effectiveDecision = tariff.DecisionNumber;
+
+            if (groupTiers.Count == 0)
+            {
+                var fallbackVersion = allApplicableTariffs.FirstOrDefault(v => v.Tiers.Any(t => t.TariffGroupId == p.TariffGroupId));
+                if (fallbackVersion is not null)
+                {
+                    groupTiers = fallbackVersion.Tiers.Where(t => t.TariffGroupId == p.TariffGroupId).ToList();
+                    if (!string.IsNullOrWhiteSpace(fallbackVersion.DecisionNumber))
+                    {
+                        effectiveDecision = fallbackVersion.DecisionNumber;
+                    }
+                }
+            }
+
+            if (groupTiers.Count == 0)
+            {
+                groupTiers = tariff.Tiers.ToList();
+            }
+
+            if (grp.PricingMode == TariffPricingMode.Tiered)
+            {
+                var prevUpper = 0;
+                var ruleList = new List<TierRuleSpec>();
+                foreach (var t in groupTiers.OrderBy(x => x.TierOrder))
+                {
+                    int? quota = t.UpperBoundKwh.HasValue ? t.UpperBoundKwh.Value - prevUpper : null;
+                    var desc = string.IsNullOrWhiteSpace(effectiveDecision)
+                        ? $"Bậc {t.TierOrder}"
+                        : $"Bậc {t.TierOrder} ({effectiveDecision})";
+                    ruleList.Add(new TierRuleSpec(
+                        t.TierOrder,
+                        quota,
+                        t.UnitPriceDecimal > 0 ? t.UnitPriceDecimal : t.UnitPriceVnd,
+                        desc));
+                    if (t.UpperBoundKwh.HasValue)
+                    {
+                        prevUpper = t.UpperBoundKwh.Value;
+                    }
+                }
+
+                allocations.Add(new PurposeTariffAllocation(
+                    grp.Code, grp.Name, TariffPricingMode.Tiered, p.Percentage, Tiers: ruleList));
+            }
+            else if (grp.PricingMode == TariffPricingMode.ThreeTimeSlot)
+            {
+                var byVoltage = groupTiers.Where(t => t.VoltageLevel == voltage).ToList();
+                if (byVoltage.Count == 0) byVoltage = groupTiers;
+
+                decimal GetPrice(TariffTimeSlot slot)
+                {
+                    var found = byVoltage.FirstOrDefault(t => t.TimeSlot == slot) ?? byVoltage.FirstOrDefault();
+                    return found is null ? 0m : (found.UnitPriceDecimal > 0 ? found.UnitPriceDecimal : found.UnitPriceVnd);
+                }
+
+                ThreeTimeSlotUsage? usage = null;
+                if (reading.NewIndexCd.HasValue && reading.NewIndexTd.HasValue)
+                {
+                    var dialDigits = reading.Meter.DialDigits;
+                    var multiplier = reading.Meter.Multiplier;
+                    var bt = TariffCalculator.CalculateConsumption(
+                        reading.OldIndex, reading.NewIndex, dialDigits, multiplier, reading.IsRollover);
+                    var cd = TariffCalculator.CalculateConsumption(
+                        reading.OldIndexCd ?? 0, reading.NewIndexCd.Value, dialDigits, multiplier, reading.IsRollover);
+                    var td = TariffCalculator.CalculateConsumption(
+                        reading.OldIndexTd ?? 0, reading.NewIndexTd.Value, dialDigits, multiplier, reading.IsRollover);
+                    usage = new ThreeTimeSlotUsage(bt, td, cd);
+                }
+
+                allocations.Add(new PurposeTariffAllocation(
+                    grp.Code,
+                    grp.Name,
+                    TariffPricingMode.ThreeTimeSlot,
+                    p.Percentage,
+                    NormalPrice: GetPrice(TariffTimeSlot.Normal),
+                    OffPeakPrice: GetPrice(TariffTimeSlot.OffPeak),
+                    PeakPrice: GetPrice(TariffTimeSlot.Peak),
+                    TimeSlotUsage: usage));
+            }
+            else
+            {
+                var flat = groupTiers.FirstOrDefault();
+                var price = flat is null ? 0m : (flat.UnitPriceDecimal > 0 ? flat.UnitPriceDecimal : flat.UnitPriceVnd);
+                allocations.Add(new PurposeTariffAllocation(
+                    grp.Code, grp.Name, TariffPricingMode.Flat, p.Percentage, FlatPrice: price));
+            }
+        }
+
+        var periodEnd = reading.BillingPeriod.ToDate ?? periodStart.AddMonths(1).AddDays(-1);
+        var advanced = TariffCalculator.CalculateAdvanced(new AdvancedBillingRequest(
+            MeterSegments: [new MeterReadingSegment(0, reading.ConsumptionKwh)],
+            TariffSegments:
+            [
+                new TariffPeriodSegment(
+                    DecisionNumber: string.IsNullOrWhiteSpace(tariff.DecisionNumber) ? tariff.SourceLabel : tariff.DecisionNumber,
+                    FromDate: periodStart,
+                    ToDate: periodEnd,
+                    StandardMonthDays: DateTime.DaysInMonth(year, month),
+                    VatPercent: vatPercent,
+                    Allocations: allocations)
+            ],
+            HouseholdCount: householdCount));
+
+        return (tariff, advanced);
+    }
+
+    private static List<TierRuleSpec> BuildTierRules(TariffVersion tariff, int? groupId, string fallbackCode)
+    {
+        var tiers = tariff.Tiers.AsEnumerable();
+        if (tiers.Any(t => t.TariffGroup is not null))
+        {
+            tiers = groupId.HasValue
+                ? tiers.Where(t => t.TariffGroupId == groupId.Value)
+                : tiers.Where(t => t.TariffGroup is null || t.TariffGroup.Code == fallbackCode);
+        }
+
+        var prevUpper = 0;
+        var rules = new List<TierRuleSpec>();
+        foreach (var t in tiers.OrderBy(x => x.TierOrder))
+        {
+            int? quota = t.UpperBoundKwh.HasValue ? t.UpperBoundKwh.Value - prevUpper : null;
+            var desc = string.IsNullOrWhiteSpace(tariff.DecisionNumber)
+                ? $"Bậc {t.TierOrder}"
+                : $"Bậc {t.TierOrder} ({tariff.DecisionNumber})";
+            rules.Add(new TierRuleSpec(
+                t.TierOrder,
+                quota,
+                t.UnitPriceDecimal > 0 ? t.UnitPriceDecimal : t.UnitPriceVnd,
+                desc));
+            if (t.UpperBoundKwh.HasValue)
+            {
+                prevUpper = t.UpperBoundKwh.Value;
+            }
+        }
+
+        return rules;
     }
 
     private static async Task<TariffVersion> FindApplicableTariffAsync(

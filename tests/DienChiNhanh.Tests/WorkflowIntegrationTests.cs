@@ -69,14 +69,23 @@ public class WorkflowIntegrationTests
     {
         await using var scope = await SqlServerTestScope.CreateInitializedAsync();
         var readingService = new ReadingService(scope.ContextFactory);
+        var inspectionService = new InspectionService(scope.ContextFactory);
         var invoiceService = new InvoiceService(scope.ContextFactory);
         var paymentService = new PaymentService(scope.ContextFactory);
 
         var kh1 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 11, "PE01001289"));
         var kh2 = Assert.Single(await readingService.GetEntriesForPeriodAsync(2026, 11, "PE01001290"));
 
-        // PE01001289: 12450 -> 12450 (0 kWh, 0 đ)
+        // PE01001289: 12450 -> 12450 (0 kWh) -> cảnh báo phúc tra -> duyệt -> phát hành 0 đ
         var draftZero = await readingService.SaveDraftReadingAsync(kh1.MeterId, 2026, 11, 12450);
+        Assert.Equal(ReadingApprovalStatus.AnomalyWarning, draftZero.ApprovalStatus);
+        await Assert.ThrowsAsync<DomainValidationException>(() => invoiceService.IssueAsync(draftZero.Id));
+
+        await inspectionService.ApproveReadingAsync(new ApproveReadingRequest(
+            draftZero.Id,
+            "nvkd01",
+            FieldFindings: "Xác nhận hộ đi vắng 0 kWh"));
+
         var issuedZero = await invoiceService.IssueAsync(draftZero.Id);
         Assert.Equal(0, issuedZero.TotalVnd);
         Assert.False(issuedZero.IsPaid);
@@ -112,6 +121,7 @@ public class WorkflowIntegrationTests
         var customerService = new CustomerMeterService(scope.ContextFactory);
         var tariffService = new TariffService(scope.ContextFactory);
         var readingService = new ReadingService(scope.ContextFactory);
+        var inspectionService = new InspectionService(scope.ContextFactory);
         var invoiceService = new InvoiceService(scope.ContextFactory);
 
         // Phát hành PE01001289 kỳ 11/2026 (350 kWh = 921.348 đ)
@@ -163,10 +173,16 @@ public class WorkflowIntegrationTests
         Assert.Equal("123 Đường Lê Lợi, Phường Bến Nghé, Quận 1", reloadedInv1.CustomerAddressSnapshot);
         Assert.Equal(921_348, reloadedInv1.TotalVnd);
 
-        // Kỳ 12/2026 lấy chỉ số mới kỳ 11 (12800) làm chỉ số cũ, áp biểu giá mới 01/12/2026
+        // Kỳ 12/2026 lấy chỉ số mới kỳ 11 (12800) làm chỉ số cũ, áp biểu giá mới 01/12/2026 (60 kWh giảm >30% -> cần duyệt phúc tra)
         var draft2 = await readingService.SaveDraftReadingAsync(kh.MeterId, 2026, 12, 12860); // 60 kWh
         Assert.Equal(12800, draft2.OldIndex);
         Assert.Equal(60, draft2.ConsumptionKwh);
+        Assert.Equal(ReadingApprovalStatus.AnomalyWarning, draft2.ApprovalStatus);
+
+        await inspectionService.ApproveReadingAsync(new ApproveReadingRequest(
+            draft2.Id,
+            "nvkd01",
+            FieldFindings: "Hộ ít người dùng kỳ 12/2026"));
 
         var inv2 = await invoiceService.IssueAsync(draft2.Id);
         // 50*2200 + 10*3500 = 145.000; VAT 10% = 14.500 -> 159.500
