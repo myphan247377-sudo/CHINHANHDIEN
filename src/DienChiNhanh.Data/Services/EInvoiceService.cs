@@ -519,6 +519,7 @@ public sealed class EInvoiceService
           <div style="display:flex;justify-content:space-between;border-bottom:2px solid #0B3D91;padding-bottom:12px">
             <div>
               <div style="font-weight:700;color:#0B3D91;font-size:16px">CHI NHÁNH ĐIỆN LỰC – ELECTRICITY BILL PROMAX</div>
+              <div style="font-size:12px;color:#334155">Địa chỉ: FBU Hà Nội-31-DVH &nbsp;|&nbsp; Hotline CSKH: 0346 902 527</div>
               <div style="font-size:12px;color:#475569">HÓA ĐƠN GIÁ TRỊ GIA TĂNG (MẪU NĐ 123/2020/NĐ-CP – MÔ PHỎNG)</div>
             </div>
             <div style="text-align:right;font-size:13px">
@@ -701,6 +702,7 @@ public sealed class EInvoiceService
         sb.AppendLine($"      <DVTTe>VND</DVTTe>");
         sb.AppendLine("    </TTChung>");
         sb.AppendLine("    <NDHDon>");
+        sb.AppendLine("      <NBan><Ten>CHI NHÁNH ĐIỆN LỰC – ELECTRICITY BILL PROMAX</Ten><MST>0100100079-001</MST><DChi>FBU Hà Nội-31-DVH</DChi></NBan>");
         sb.AppendLine($"      <NMua><MKHang>{SecurityElement.Escape(inv.CustomerCodeSnapshot)}</MKHang><Ten>{SecurityElement.Escape(inv.CustomerNameSnapshot)}</Ten><DChi>{SecurityElement.Escape(inv.CustomerAddressSnapshot)}</DChi></NMua>");
         sb.AppendLine("      <DSHHDVu>");
         foreach (var l in inv.Lines.OrderBy(x => x.TierOrder))

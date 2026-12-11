@@ -42,7 +42,7 @@ public sealed record PaymentReceiptData(
     IReadOnlyList<PaymentReceiptLine> Lines,
     string ProviderName = "CÔNG TY ĐIỆN LỰC CHI NHÁNH – ELECTRICITY BILL PROMAX",
     string ProviderTaxCode = "0100100079-001",
-    string ProviderAddress = "Số 18 Trần Nguyên Hãn, Hoàn Kiếm, Hà Nội",
+    string ProviderAddress = "FBU Hà Nội-31-DVH",
     string Hotline = "0346 902 527");
 
 /// <summary>

@@ -93,6 +93,7 @@ public sealed class ContractExportTests
         Assert.Contains(eCode, documentXml);
         Assert.Contains(sigHash, documentXml);
         Assert.Contains("0346 902 527", documentXml);
+        Assert.Contains("FBU Hà Nội-31-DVH", documentXml);
         Assert.Contains("Công ty TNHH Thành Công &amp; Đối tác &lt;A&gt;", documentXml);
     }
 
@@ -147,12 +148,14 @@ public sealed class ContractExportTests
         Assert.Contains("<!DOCTYPE html>", electronicHtml);
         Assert.Contains("<svg", electronicHtml);
         Assert.Contains("0346 902 527", electronicHtml);
+        Assert.Contains("FBU Hà Nội-31-DVH", electronicHtml);
         Assert.Contains(eCode, electronicHtml);
         Assert.Contains(sigHash, electronicHtml);
 
         var xml = ContractDocumentGenerator.GenerateElectronicXml(data);
         var xdoc = XDocument.Parse(xml);
         Assert.Equal("HopDongDienTu", xdoc.Root?.Name.LocalName);
+        Assert.Equal("FBU Hà Nội-31-DVH", xdoc.Descendants("DiaChi").First().Value);
         Assert.Equal(eCode, xdoc.Descendants("MaHopDongDienTu").First().Value);
         Assert.Equal(sigHash, xdoc.Descendants("MaBamChuKy").First().Value);
     }

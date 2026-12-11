@@ -383,7 +383,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   >
                     {hasUpdate && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
                     <DownloadCloud className="w-3 h-3" />
-                    {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.10'}`}
+                    {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.11'}`}
                   </button>
                 </div>
                 <p className="text-[11px] font-mono text-[var(--text-muted)] truncate" title={serverLabel}>
@@ -417,7 +417,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   {hasUpdate && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
                   <DownloadCloud className="w-3 h-3" />
-                  {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.10'}`}
+                  {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.11'}`}
                 </button>
               </div>
             )}
@@ -430,6 +430,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   0346 902 527
                 </a>
+                <div className="text-[10.5px] text-[var(--text-muted)] truncate" title="FBU Hà Nội-31-DVH">
+                  Địa chỉ: FBU Hà Nội-31-DVH
+                </div>
               </div>
               <button
                 type="button"

@@ -249,7 +249,10 @@ internal static class PortalHtml
           <p>Tra cứu hóa đơn tiền điện NĐ 123, thanh toán VietQR 24/7, ước tính tiền điện &amp; gửi yêu cầu trực tuyến</p>
         </div>
       </div>
-      <div style="font-size:13px; color:#DBEAFE;">Hỗ trợ khách hàng: <a href="tel:0346902527" style="color:#fff; text-decoration:underline;"><strong>0346 902 527</strong></a></div>
+      <div style="font-size:13px; color:#DBEAFE; text-align:right;">
+        <div>Địa chỉ: <strong>FBU Hà Nội-31-DVH</strong></div>
+        <div>Hỗ trợ khách hàng: <a href="tel:0346902527" style="color:#fff; text-decoration:underline;"><strong>0346 902 527</strong></a></div>
+      </div>
     </div>
   </header>
 

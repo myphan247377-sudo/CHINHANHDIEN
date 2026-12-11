@@ -42,7 +42,7 @@ public sealed record ContractDocumentData(
     string ProviderName = "CHI NHÁNH ĐIỆN LỰC – ELECTRICITY BILL PROMAX",
     string ProviderRepresentative = "Giám đốc Chi nhánh Điện lực",
     string ProviderTaxCode = "0100100079-001",
-    string ProviderAddress = "Số 136 Phạm Văn Đồng, Bắc Từ Liêm, TP. Hà Nội",
+    string ProviderAddress = "FBU Hà Nội-31-DVH",
     string BankAccountInfo = "TPBank – STK: 10007032005 – Chủ TK: PHAN VAN MY",
     string Hotline = "0346 902 527")
 {

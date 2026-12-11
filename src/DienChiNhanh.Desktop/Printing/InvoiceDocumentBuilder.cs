@@ -44,6 +44,11 @@ public static class InvoiceDocumentBuilder
             FontWeight = FontWeights.Bold,
             Foreground = new SolidColorBrush(Color.FromRgb(11, 61, 145))
         });
+        header.Inlines.Add(new Run("Địa chỉ: FBU Hà Nội-31-DVH   ·   Hotline CSKH: 0346 902 527\n")
+        {
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105))
+        });
         header.Inlines.Add(new Run("HÓA ĐƠN GIÁ TRỊ GIA TĂNG (TIỀN ĐIỆN – MẪU NĐ 123/2020/NĐ-CP)\n")
         {
             FontSize = 18,

@@ -52,7 +52,7 @@ public sealed class AppUpdateService
     public static string GetCurrentVersionString()
     {
         var ver = Assembly.GetExecutingAssembly().GetName().Version;
-        return ver is not null ? $"{ver.Major}.{ver.Minor}.{ver.Build}" : "5.0.10";
+        return ver is not null ? $"{ver.Major}.{ver.Minor}.{ver.Build}" : "5.0.11";
     }
 
     public async Task<AppVersionCheckResult> CheckForUpdateAsync(CancellationToken cancellationToken = default)

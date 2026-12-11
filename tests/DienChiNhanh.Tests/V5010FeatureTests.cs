@@ -300,6 +300,7 @@ public sealed class V5010FeatureTests
         Assert.Contains("<svg", html);
         Assert.Contains(hash, html);
         Assert.Contains("0346 902 527", html);
+        Assert.Contains("FBU Hà Nội-31-DVH", html);
     }
 
     private static WebApplicationFactory<Program> CreateApiFactory(SqlServerTestScope scope)
