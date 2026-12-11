@@ -200,6 +200,14 @@ public sealed class CustomerPortalService
             throw new DomainValidationException("Nội dung yêu cầu/khiếu nại không được để trống.", "Description");
         }
 
+        var phone = (request.Phone ?? string.Empty).Trim();
+        if (phone.Length > 0 && (phone.Length > 10 || !phone.All(char.IsAsciiDigit)))
+        {
+            throw new DomainValidationException(
+                "Số điện thoại chỉ được nhập chữ số và tối đa 10 chữ số.",
+                "Phone");
+        }
+
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         int? customerId = null;
         if (!string.IsNullOrWhiteSpace(request.CustomerCode))
@@ -217,7 +225,7 @@ public sealed class CustomerPortalService
             RequestCode = $"YC-{DateTime.UtcNow:yyyyMMddHHmmssfff}",
             RequestType = request.RequestType,
             ApplicantName = request.ApplicantName.Trim(),
-            Phone = (request.Phone ?? string.Empty).Trim(),
+            Phone = phone,
             Address = (request.Address ?? string.Empty).Trim(),
             Description = request.Description.Trim(),
             Status = CustomerRequestStatus.Open,

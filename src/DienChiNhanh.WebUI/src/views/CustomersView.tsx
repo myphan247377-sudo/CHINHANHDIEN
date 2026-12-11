@@ -251,6 +251,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
       return;
     }
 
+    const trimmedPhone = phone.trim();
+    if (trimmedPhone.length > 0 && (!/^\d+$/.test(trimmedPhone) || trimmedPhone.length > 10)) {
+      setFormError('Số điện thoại chỉ được nhập chữ số và tối đa 10 chữ số.');
+      return;
+    }
+
     const isCreating = !editingCustomerId;
     const trimmedAccountUsername = accountUsername.trim().toLowerCase();
     const hasAnyAccountInput = trimmedAccountUsername.length > 0 || accountPassword.length > 0;
@@ -791,17 +797,35 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
               </div>
 
               <div>
-                <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
-                  Số điện thoại
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11.5px] font-medium text-[var(--text-secondary)]">
+                    Số điện thoại (tối đa 10 số)
+                  </label>
+                  <span
+                    className={`text-[10.5px] font-mono tabular-nums ${
+                      phone.length > 10
+                        ? 'text-[var(--danger-text)] font-semibold'
+                        : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {phone.length}/10
+                  </span>
+                </div>
                 <input
-                  type="text"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
                   disabled={!canEdit}
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
                   placeholder="VD: 0912345678"
                   className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] font-mono text-[var(--text-primary)] outline-none disabled:opacity-60"
                 />
+                {phone.length > 0 && (!/^\d+$/.test(phone) || phone.length > 10) && (
+                  <p className="mt-0.5 text-[10.5px] text-[var(--danger-text)]">
+                    Số điện thoại cũ đang vượt quá 10 số hoặc chứa ký tự không hợp lệ, vui lòng chỉnh lại.
+                  </p>
+                )}
               </div>
             </div>
 

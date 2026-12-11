@@ -218,6 +218,14 @@ public sealed class BranchApiClient : IDisposable, IAsyncDisposable
     public Task<InvoiceDetailDto?> GetInvoiceDetailAsync(int invoiceId) =>
         SendJsonAsync<InvoiceDetailDto?>(HttpMethod.Get, $"/api/invoices/{invoiceId}");
 
+    public Task<List<PaidInvoiceHistoryItemDto>> GetPaidHistoryAsync(string? searchText = null) =>
+        SendJsonAsync<List<PaidInvoiceHistoryItemDto>>(
+            HttpMethod.Get,
+            $"/api/invoices/paid-history?searchText={Uri.EscapeDataString(searchText ?? string.Empty)}");
+
+    public Task<string> GetPaymentReceiptHtmlAsync(int invoiceId) =>
+        SendTextAsync(HttpMethod.Get, $"/api/v1/payments/{invoiceId}/receipt-html");
+
     public Task<InvoiceDetailDto> IssueInvoiceAsync(int readingId) =>
         SendJsonAsync<InvoiceDetailDto>(HttpMethod.Post, "/api/invoices/issue", new { readingId });
 

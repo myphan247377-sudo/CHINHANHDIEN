@@ -12,6 +12,10 @@ import {
   FileCode2,
   ShieldAlert,
   Wrench,
+  Eye,
+  Download,
+  ShieldCheck,
+  Loader2,
 } from 'lucide-react';
 import { invoke } from '../lib/bridge';
 import { formatDateOnly, formatDateTime, formatNumber, formatPeriod, formatVnd } from '../lib/format';
@@ -20,6 +24,7 @@ import {
   BatchReadingSyncResult,
   CatalogOverviewDto,
   ContractDto,
+  ContractExportResultDto,
   ContractStatus,
   CreateVietQrResponse,
   CustomerMeterDto,
@@ -71,6 +76,8 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
     contractId?: number | null;
     isNewlyRegistered: boolean;
   } | null>(null);
+  const [selectedContractId, setSelectedContractId] = useState<number | null>(null);
+  const [quickExportKey, setQuickExportKey] = useState<string | null>(null);
 
   // AMR & Anomalies state
   const [anomalies, setAnomalies] = useState<AnomalyReadingDto[]>([]);
@@ -110,6 +117,9 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
       setCustomers(custs);
       setContracts(ctrs);
       setExpiringMeters(exp);
+      setSelectedContractId((prev) =>
+        prev && ctrs.some((x) => x.id === prev) ? prev : (ctrs[0]?.id ?? null),
+      );
 
       if (custs.length > 0 && contractCustomerId === 0) {
         setContractCustomerId(custs[0].customerId);
@@ -178,6 +188,47 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
     else if (subTab === 'einvoice') void loadInvoicesData();
     else void loadCutoffsAndPortal();
   }, [subTab, loadContractsData, loadAnomalies, loadInvoicesData, loadCutoffsAndPortal]);
+
+  const handleQuickExportContract = async (
+    contract: ContractDto,
+    format: 'docx' | 'doc' | 'pdf',
+  ) => {
+    if (quickExportKey) return;
+    const key = `${contract.id}-${format}`;
+    setQuickExportKey(key);
+    try {
+      const res =
+        format === 'pdf'
+          ? await invoke<ContractExportResultDto>('contracts.exportPdf', {
+              customerId: contract.customerId,
+              contractId: contract.id,
+            })
+          : await invoke<ContractExportResultDto>('contracts.exportDocx', {
+              customerId: contract.customerId,
+              contractId: contract.id,
+              format,
+            });
+      if (res.cancelled) return;
+      if (res.saved && res.filePath) {
+        onToast({
+          kind: 'success',
+          title: `Đã xuất hợp đồng đã ký (.${res.format ?? format})`,
+          message: res.filePath,
+        });
+      }
+    } catch (err) {
+      onToast({
+        kind: 'error',
+        title: 'Lỗi xuất hợp đồng đã ký',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setQuickExportKey(null);
+    }
+  };
+
+  const selectedContract =
+    contracts.find((c) => c.id === selectedContractId) ?? contracts[0] ?? null;
 
   const handleSaveContract = async () => {
     if (!contractCustomerId) return;
@@ -444,7 +495,7 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
                 <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} /> Làm mới
               </button>
             </div>
-            <div className="overflow-auto max-h-[340px]">
+            <div className="overflow-auto max-h-[260px]">
               <table className="w-full text-left border-collapse text-[12px]">
                 <thead className="bg-[var(--bg-elevated)] text-[11px] uppercase text-[var(--text-muted)]">
                   <tr>
@@ -452,43 +503,197 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
                     <th className="py-2 px-2.5">Khách hàng</th>
                     <th className="py-2 px-2.5">Số hộ / Cấp áp</th>
                     <th className="py-2 px-2.5">Mục đích sử dụng (%)</th>
-                    <th className="py-2 px-2.5 text-right">Xuất HĐ</th>
+                    <th className="py-2 px-2.5 text-right">Xem / Xuất đã ký</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]">
-                  {contracts.map((c) => (
-                    <tr key={c.id}>
-                      <td className="py-2 px-2.5 font-mono font-semibold text-[var(--accent-text)]">{c.contractNumber}</td>
-                      <td className="py-2 px-2.5">
-                        <span className="font-mono text-[11px] text-[var(--text-muted)] mr-1">{c.customerCode}</span>
-                        {c.customerName}
-                      </td>
-                      <td className="py-2 px-2.5 font-mono">
-                        {c.householdCount} hộ · {c.voltageLevel}
-                      </td>
-                      <td className="py-2 px-2.5">
-                        {c.purposes.map((p) => `${p.tariffGroupCode} ${p.percentage}%`).join(' + ')}
-                      </td>
-                      <td className="py-2 px-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setContractExportTarget({
-                              customerId: c.customerId,
-                              contractId: c.id,
-                              isNewlyRegistered: false,
-                            })
-                          }
-                          className="h-6.5 px-2 rounded-md text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent-text)] hover:opacity-85 inline-flex items-center gap-1 cursor-pointer"
+                  {contracts.map((c) => {
+                    const isSelected = selectedContract?.id === c.id;
+                    return (
+                      <tr
+                        key={c.id}
+                        onClick={() => setSelectedContractId(c.id)}
+                        className={`cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-[var(--accent-soft)]/50'
+                            : 'hover:bg-[var(--bg-hover)]/60'
+                        }`}
+                      >
+                        <td className="py-2 px-2.5">
+                          <div className="font-mono font-semibold text-[var(--accent-text)]">
+                            {c.contractNumber}
+                          </div>
+                          <div className="text-[10.5px] text-emerald-500 font-medium">
+                            Đã ký · {formatDateOnly(c.signedDate)}
+                          </div>
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <span className="font-mono text-[11px] text-[var(--text-muted)] mr-1">
+                            {c.customerCode}
+                          </span>
+                          {c.customerName}
+                        </td>
+                        <td className="py-2 px-2.5 font-mono">
+                          {c.householdCount} hộ · {c.voltageLevel}
+                        </td>
+                        <td className="py-2 px-2.5">
+                          {c.purposes.map((p) => `${p.tariffGroupCode} ${p.percentage}%`).join(' + ')}
+                        </td>
+                        <td
+                          className="py-2 px-2.5 text-right"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <FileText className="w-3 h-3" /> DOC / PDF / ĐT
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedContractId(c.id);
+                                setContractExportTarget({
+                                  customerId: c.customerId,
+                                  contractId: c.id,
+                                  isNewlyRegistered: false,
+                                });
+                              }}
+                              title="Xem hợp đồng đã ký"
+                              className="h-6.5 px-2 rounded-md text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent-text)] hover:opacity-85 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" /> Xem
+                            </button>
+                            <button
+                              type="button"
+                              disabled={quickExportKey !== null}
+                              onClick={() => void handleQuickExportContract(c, 'docx')}
+                              title="Xuất file Word (.docx) đã ký"
+                              className="h-6.5 px-2 rounded-md text-[11px] font-medium bg-blue-600/15 text-blue-500 border border-blue-500/30 hover:bg-blue-600/25 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              {quickExportKey === `${c.id}-docx` ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <FileText className="w-3 h-3" />
+                              )}
+                              DOC
+                            </button>
+                            <button
+                              type="button"
+                              disabled={quickExportKey !== null}
+                              onClick={() => void handleQuickExportContract(c, 'pdf')}
+                              title="Xuất file PDF đã ký"
+                              className="h-6.5 px-2 rounded-md text-[11px] font-medium bg-rose-600/15 text-rose-500 border border-rose-500/30 hover:bg-rose-600/25 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              {quickExportKey === `${c.id}-pdf` ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Download className="w-3 h-3" />
+                              )}
+                              PDF
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
+
+            {selectedContract && (
+              <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border)] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      Hợp đồng đã ký:{' '}
+                      <span className="font-mono text-[var(--accent-text)]">
+                        {selectedContract.contractNumber}
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                      <ShieldCheck className="w-3 h-3" />
+                      ĐÃ KÝ XÁC THỰC · {formatDateOnly(selectedContract.signedDate)}
+                    </span>
+                  </div>
+                  <span className="text-[11.5px] text-[var(--text-muted)]">
+                    Trạng thái: <strong className="text-[var(--text-primary)]">{selectedContract.status}</strong>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11.5px] text-[var(--text-secondary)]">
+                  <div>
+                    Khách hàng:{' '}
+                    <strong className="text-[var(--text-primary)]">
+                      {selectedContract.customerCode} – {selectedContract.customerName}
+                    </strong>
+                  </div>
+                  <div>
+                    Số hộ / Cấp áp:{' '}
+                    <strong className="text-[var(--text-primary)]">
+                      {selectedContract.householdCount} hộ · {selectedContract.voltageLevel}
+                    </strong>
+                  </div>
+                  <div className="sm:col-span-2 truncate">
+                    Địa chỉ dùng điện:{' '}
+                    <strong className="text-[var(--text-primary)]">
+                      {selectedContract.serviceAddress}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setContractExportTarget({
+                        customerId: selectedContract.customerId,
+                        contractId: selectedContract.id,
+                        isNewlyRegistered: false,
+                      })
+                    }
+                    className="h-7.5 px-3 rounded-lg text-[11.5px] font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    Xem hợp đồng đã ký
+                  </button>
+                  <button
+                    type="button"
+                    disabled={quickExportKey !== null}
+                    onClick={() => void handleQuickExportContract(selectedContract, 'docx')}
+                    className="h-7.5 px-3 rounded-lg text-[11.5px] font-semibold bg-blue-600 hover:bg-blue-500 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {quickExportKey === `${selectedContract.id}-docx` ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileText className="w-3.5 h-3.5" />
+                    )}
+                    Xuất Word (.docx)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={quickExportKey !== null}
+                    onClick={() => void handleQuickExportContract(selectedContract, 'doc')}
+                    className="h-7.5 px-2.5 rounded-lg text-[11.5px] font-medium bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {quickExportKey === `${selectedContract.id}-doc` ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    Xuất .doc
+                  </button>
+                  <button
+                    type="button"
+                    disabled={quickExportKey !== null}
+                    onClick={() => void handleQuickExportContract(selectedContract, 'pdf')}
+                    className="h-7.5 px-3 rounded-lg text-[11.5px] font-semibold bg-rose-600 hover:bg-rose-500 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {quickExportKey === `${selectedContract.id}-pdf` ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    Xuất PDF đã ký (.pdf)
+                  </button>
+                </div>
+              </div>
+            )}
 
             {expiringMeters.length > 0 && (
               <div className="p-2.5 rounded-lg bg-[var(--warning-soft)] border border-[var(--warning)]/30 text-[12px]">

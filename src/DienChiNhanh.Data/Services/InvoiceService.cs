@@ -402,6 +402,82 @@ public sealed class InvoiceService
         return MapDetail(invoice, invoice.Payment);
     }
 
+    public async Task<IReadOnlyList<PaidInvoiceHistoryItemDto>> GetPaidHistoryAsync(
+        int? onlyCustomerId = null,
+        string? searchText = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var query = db.Invoices
+            .AsNoTracking()
+            .Include(i => i.Meter)
+            .Include(i => i.Payment)
+            .Where(i =>
+                i.Payment != null &&
+                i.InvoiceStatus != InvoiceStatus.Draft &&
+                i.InvoiceStatus != InvoiceStatus.PendingTaxCode &&
+                i.InvoiceStatus != InvoiceStatus.Adjusted);
+
+        if (onlyCustomerId.HasValue)
+        {
+            query = query.Where(i => i.Meter.CustomerId == onlyCustomerId.Value);
+        }
+
+        var rows = await query
+            .OrderByDescending(i => i.Payment!.PaidAt)
+            .ThenByDescending(i => i.PeriodYear)
+            .ThenByDescending(i => i.PeriodMonth)
+            .ToListAsync(cancellationToken);
+
+        var term = string.IsNullOrWhiteSpace(searchText) ? null : searchText.Trim().ToLowerInvariant();
+        var result = new List<PaidInvoiceHistoryItemDto>(rows.Count);
+        foreach (var inv in rows)
+        {
+            var pay = inv.Payment!;
+            if (term is not null)
+            {
+                var periodLabel = $"{inv.PeriodMonth:00}/{inv.PeriodYear:0000}";
+                var matches =
+                    inv.InvoiceNumber.ToLowerInvariant().Contains(term) ||
+                    inv.CustomerCodeSnapshot.ToLowerInvariant().Contains(term) ||
+                    inv.CustomerNameSnapshot.ToLowerInvariant().Contains(term) ||
+                    inv.MeterSerialSnapshot.ToLowerInvariant().Contains(term) ||
+                    periodLabel.Contains(term) ||
+                    (!string.IsNullOrWhiteSpace(pay.BankReferenceCode) &&
+                     pay.BankReferenceCode.ToLowerInvariant().Contains(term));
+                if (!matches)
+                {
+                    continue;
+                }
+            }
+
+            result.Add(new PaidInvoiceHistoryItemDto(
+                InvoiceId: inv.Id,
+                InvoiceNumber: inv.InvoiceNumber,
+                PeriodYear: inv.PeriodYear,
+                PeriodMonth: inv.PeriodMonth,
+                CustomerCode: inv.CustomerCodeSnapshot,
+                CustomerName: inv.CustomerNameSnapshot,
+                CustomerAddress: inv.CustomerAddressSnapshot,
+                MeterSerialNumber: inv.MeterSerialSnapshot,
+                OldIndex: inv.OldIndex,
+                NewIndex: inv.NewIndex,
+                ConsumptionKwh: inv.ConsumptionKwh,
+                SubtotalVnd: inv.SubtotalVnd,
+                VatAmountVnd: inv.VatAmountVnd,
+                TotalVnd: inv.TotalVnd,
+                PaidAmountVnd: pay.AmountVnd,
+                IssuedAt: inv.IssuedAt,
+                PaidAt: pay.PaidAt,
+                PaymentMethod: pay.PaymentMethod,
+                BankReferenceCode: pay.BankReferenceCode,
+                PaymentNote: pay.Note));
+        }
+
+        return result;
+    }
+
     private static async Task<(TariffVersion Tariff, BillingCalculationResult Calculation)> CalculateForReadingAsync(
         AppDbContext db,
         MeterReading reading,
@@ -744,5 +820,6 @@ public sealed class InvoiceService
             TaxAuthorityCode: invoice.TaxAuthorityCode,
             DueDate: invoice.DueDate,
             InvoiceStatus: invoice.InvoiceStatus,
-            SignedAt: invoice.SignedAt);
+            SignedAt: invoice.SignedAt,
+            BankReferenceCode: payment?.BankReferenceCode);
 }

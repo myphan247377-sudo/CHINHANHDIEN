@@ -873,6 +873,21 @@ public sealed class WebBridgeHandler
                     : await _invoiceService.GetItemsByPeriodAsync(year, month, searchText, filter, onlyCustomerId);
             }
 
+            case "invoices.paidHistory":
+            {
+                var actor = RequireAuthenticated();
+                int? onlyCustomerId = null;
+                if (actor.Role == UserRole.Customer)
+                {
+                    onlyCustomerId = actor.CustomerId
+                        ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+                }
+                var searchText = GetString(p, "searchText");
+                return IsApiMode
+                    ? await _apiClient.GetPaidHistoryAsync(searchText)
+                    : await _invoiceService.GetPaidHistoryAsync(onlyCustomerId, searchText);
+            }
+
             case "invoices.preview":
             {
                 var actor = RequireAuthenticated();
@@ -1543,6 +1558,86 @@ public sealed class WebBridgeHandler
                 return res;
             }
 
+            case "payments.exportReceiptPdf":
+            {
+                var actor = RequireAuthenticated();
+                int? onlyCustomerId = null;
+                if (actor.Role == UserRole.Customer)
+                {
+                    onlyCustomerId = actor.CustomerId
+                        ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+                }
+
+                var invoiceId = GetInt(p, "invoiceId");
+                var detail = (IsApiMode
+                    ? await _apiClient.GetInvoiceDetailAsync(invoiceId)
+                    : await _invoiceService.GetDetailAsync(invoiceId, onlyCustomerId))
+                    ?? throw new DomainValidationException("Không tìm thấy hóa đơn để xuất giấy xác nhận thanh toán.");
+
+                if (!detail.IsPaid || !detail.PaidAt.HasValue)
+                {
+                    throw new DomainValidationException("Hóa đơn chưa được thanh toán nên chưa thể xuất giấy xác nhận thanh toán.");
+                }
+
+                var html = IsApiMode
+                    ? await _apiClient.GetPaymentReceiptHtmlAsync(invoiceId)
+                    : PaymentReceiptGenerator.GenerateReceiptHtml(detail.ToPaymentReceiptData());
+
+                var stem = SanitizeFileStem($"XacNhanThanhToan-{detail.InvoiceNumber}-{detail.CustomerCodeSnapshot}");
+                string? savedPath = null;
+                RunOnUiThread(() =>
+                {
+                    var dialog = new SaveFileDialog
+                    {
+                        Title = "Xuất Giấy xác nhận thanh toán (PDF)",
+                        Filter = "Tệp PDF (*.pdf)|*.pdf",
+                        FileName = $"{stem}.pdf",
+                        DefaultExt = ".pdf",
+                        AddExtension = true
+                    };
+                    if (dialog.ShowDialog(_window) == true)
+                    {
+                        savedPath = dialog.FileName;
+                    }
+                });
+
+                if (string.IsNullOrEmpty(savedPath))
+                {
+                    return new { saved = false, cancelled = true };
+                }
+
+                try
+                {
+                    if (_webView?.Environment is null)
+                    {
+                        throw new InvalidOperationException("Môi trường WebView2 chưa sẵn sàng để xuất PDF trực tiếp.");
+                    }
+
+                    await RunOnUiThreadAsync(() =>
+                        ContractPdfExporter.ExportHtmlToPdfAsync(_webView.Environment, html, savedPath));
+
+                    await LogActorAsync(
+                        actor,
+                        "Payment.ExportReceiptPdf",
+                        "Invoice",
+                        detail.InvoiceNumber,
+                        $"Xuất giấy xác nhận thanh toán PDF cho hóa đơn {detail.InvoiceNumber} (KH {detail.CustomerCodeSnapshot}): {savedPath}");
+
+                    return new { saved = true, filePath = savedPath, format = "pdf" };
+                }
+                catch (Exception ex)
+                {
+                    RunOnUiThread(() => _dialogService.ShowInvoicePrintPreview(detail));
+                    return new
+                    {
+                        saved = false,
+                        fallbackPreviewOpened = true,
+                        format = "pdf",
+                        message = $"Không thể xuất PDF tự động ({ex.Message}). Đã mở cửa sổ xem trước để lưu PDF qua Microsoft Print to PDF."
+                    };
+                }
+            }
+
             case "sepay.getSettings":
             {
                 RequireRoles(UserRole.Admin);
@@ -1924,7 +2019,7 @@ public sealed class WebBridgeHandler
     private object BuildAppInfo()
     {
         var version = Assembly.GetExecutingAssembly().GetName().Version;
-        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.9";
+        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.10";
         var current = _dbFactory.CurrentSettings;
         var isAdmin = _currentUser?.Role == UserRole.Admin;
 
@@ -2021,9 +2116,11 @@ public sealed class WebBridgeHandler
             : await _contractService.GetContractDocumentAsync(customerId, contractId, onlyCustomerId);
     }
 
-    private static string BuildSafeContractFileStem(ContractDocumentData doc)
+    private static string BuildSafeContractFileStem(ContractDocumentData doc) =>
+        SanitizeFileStem($"HopDong-{doc.ContractNumber}-{doc.CustomerCode}");
+
+    private static string SanitizeFileStem(string raw)
     {
-        var raw = $"HopDong-{doc.ContractNumber}-{doc.CustomerCode}";
         var invalid = Path.GetInvalidFileNameChars();
         return new string(raw.Select(ch => invalid.Contains(ch) || ch == '/' || ch == '\\' ? '-' : ch).ToArray());
     }

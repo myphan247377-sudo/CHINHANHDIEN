@@ -191,7 +191,7 @@ api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFacto
     return Results.Ok(new
     {
         ok = true,
-        version = "5.0.9",
+        version = "5.0.10",
         server = settings.Server,
         database = settings.Database,
         dbConnected,
@@ -653,6 +653,22 @@ api.MapGet("/invoices/preview/{readingId:int}", [Authorize] (int readingId, Http
     }
 
     return invoiceService.PreviewByReadingAsync(readingId, onlyCustomerId);
+});
+
+api.MapGet("/invoices/paid-history", [Authorize] (
+    string? searchText,
+    HttpContext ctx,
+    InvoiceService invoiceService) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    int? onlyCustomerId = null;
+    if (actor.Role == UserRole.Customer)
+    {
+        onlyCustomerId = JwtTokenService.ExtractCustomerId(ctx.User)
+            ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+    }
+
+    return invoiceService.GetPaidHistoryAsync(onlyCustomerId, searchText);
 });
 
 api.MapGet("/invoices/{invoiceId:int}", [Authorize] (int invoiceId, HttpContext ctx, InvoiceService invoiceService) =>
@@ -1338,6 +1354,34 @@ v1.MapPost("/payments/counter", [Authorize(Policy = "CashierOps")] async (
     await auditService.LogAsync(actor.Username, actor.FullName, actor.RoleLabel, "Payment.Counter", "Payment", payment.InvoiceNumber, summary);
     await notifier.NotifyChangedAsync("payments", summary, actor.Username);
     return Results.Ok(payment);
+});
+
+v1.MapGet("/payments/{invoiceId:int}/receipt-html", [Authorize] async (
+    int invoiceId,
+    HttpContext ctx,
+    InvoiceService invoiceService) =>
+{
+    var actor = JwtTokenService.ExtractActor(ctx.User);
+    int? onlyCustomerId = null;
+    if (actor.Role == UserRole.Customer)
+    {
+        onlyCustomerId = JwtTokenService.ExtractCustomerId(ctx.User)
+            ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+    }
+
+    var detail = await invoiceService.GetDetailAsync(invoiceId, onlyCustomerId);
+    if (detail is null)
+    {
+        return Results.NotFound(new { error = "Không tìm thấy hóa đơn." });
+    }
+
+    if (!detail.IsPaid || !detail.PaidAt.HasValue)
+    {
+        return Results.BadRequest(new { error = "Hóa đơn chưa được thanh toán nên chưa thể xuất giấy xác nhận thanh toán." });
+    }
+
+    var html = PaymentReceiptGenerator.GenerateReceiptHtml(detail.ToPaymentReceiptData());
+    return Results.Content(html, "text/html; charset=utf-8");
 });
 
 v1.MapPost("/payments/reconcile", [Authorize(Policy = "CashierOps")] async (

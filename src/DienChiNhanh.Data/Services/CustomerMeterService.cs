@@ -159,6 +159,12 @@ public sealed class CustomerMeterService
 
         var cccdMst = (request.CccdMst ?? string.Empty).Trim();
         var phone = (request.Phone ?? string.Empty).Trim();
+        if (phone.Length > 0 && (phone.Length > 10 || !phone.All(char.IsAsciiDigit)))
+        {
+            throw new DomainValidationException(
+                "Số điện thoại chỉ được nhập chữ số và tối đa 10 chữ số.",
+                "Phone");
+        }
         var email = (request.Email ?? string.Empty).Trim();
         var requestedContractNumber = (request.ContractNumber ?? string.Empty).Trim().ToUpperInvariant();
 

@@ -228,10 +228,20 @@ export const ContractExportModal: React.FC<ContractExportModalProps> = ({
               <FileText className="w-4.5 h-4.5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)] truncate">
-                Hợp đồng mua bán điện &amp; Hợp đồng điện tử
-                {doc ? ` · ${doc.contractNumber}` : ''}
-              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)] truncate">
+                  {isNewlyRegistered
+                    ? 'Hợp đồng mua bán điện & Hợp đồng điện tử'
+                    : 'Xem & Xuất hợp đồng đã ký'}
+                  {doc ? ` · ${doc.contractNumber}` : ''}
+                </h3>
+                {doc && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                    <ShieldCheck className="w-3 h-3" />
+                    Đã ký ngày {formatDateOnly(doc.signedDate)}
+                  </span>
+                )}
+              </div>
               <p className="text-[11.5px] text-[var(--text-muted)] truncate">
                 {doc
                   ? `${doc.customerCode} – ${doc.customerFullName} · Mã HĐĐT: ${doc.electronicContractCode}`

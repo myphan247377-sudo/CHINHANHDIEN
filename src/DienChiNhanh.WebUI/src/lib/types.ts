@@ -307,6 +307,30 @@ export interface InvoiceDetailDto {
   dueDate?: string | null;
   invoiceStatus?: string | null;
   signedAt?: string | null;
+  bankReferenceCode?: string | null;
+}
+
+export interface PaidInvoiceHistoryItemDto {
+  invoiceId: number;
+  invoiceNumber: string;
+  periodYear: number;
+  periodMonth: number;
+  customerCode: string;
+  customerName: string;
+  customerAddress: string;
+  meterSerialNumber: string;
+  oldIndex: number;
+  newIndex: number;
+  consumptionKwh: number;
+  subtotalVnd: number;
+  vatAmountVnd: number;
+  totalVnd: number;
+  paidAmountVnd: number;
+  issuedAt: string;
+  paidAt: string;
+  paymentMethod: PaymentMethod;
+  bankReferenceCode?: string | null;
+  paymentNote?: string | null;
 }
 
 export interface PaymentResultDto {

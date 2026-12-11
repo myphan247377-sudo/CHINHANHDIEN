@@ -103,7 +103,74 @@ public sealed record InvoiceDetailDto(
     string? TaxAuthorityCode = null,
     DateOnly? DueDate = null,
     InvoiceStatus InvoiceStatus = InvoiceStatus.Unpaid,
-    DateTime? SignedAt = null);
+    DateTime? SignedAt = null,
+    string? BankReferenceCode = null);
+
+public sealed record PaidInvoiceHistoryItemDto(
+    int InvoiceId,
+    string InvoiceNumber,
+    int PeriodYear,
+    int PeriodMonth,
+    string CustomerCode,
+    string CustomerName,
+    string CustomerAddress,
+    string MeterSerialNumber,
+    int OldIndex,
+    int NewIndex,
+    int ConsumptionKwh,
+    long SubtotalVnd,
+    long VatAmountVnd,
+    long TotalVnd,
+    long PaidAmountVnd,
+    DateTime IssuedAt,
+    DateTime PaidAt,
+    PaymentMethod PaymentMethod,
+    string? BankReferenceCode,
+    string? PaymentNote);
+
+public static class InvoiceDetailReceiptExtensions
+{
+    public static PaymentReceiptData ToPaymentReceiptData(this InvoiceDetailDto detail)
+    {
+        ArgumentNullException.ThrowIfNull(detail);
+
+        return new PaymentReceiptData(
+            InvoiceId: detail.InvoiceId,
+            InvoiceNumber: detail.InvoiceNumber,
+            InvoiceSeries: detail.InvoiceSeries,
+            TaxAuthorityCode: detail.TaxAuthorityCode,
+            PeriodYear: detail.PeriodYear,
+            PeriodMonth: detail.PeriodMonth,
+            CustomerCode: detail.CustomerCodeSnapshot,
+            CustomerName: detail.CustomerNameSnapshot,
+            CustomerAddress: detail.CustomerAddressSnapshot,
+            CustomerType: detail.CustomerTypeSnapshot,
+            MeterSerialNumber: detail.MeterSerialSnapshot,
+            OldIndex: detail.OldIndex,
+            NewIndex: detail.NewIndex,
+            ConsumptionKwh: detail.ConsumptionKwh,
+            SubtotalVnd: detail.SubtotalVnd,
+            VatBasisPoints: detail.VatBasisPoints,
+            VatAmountVnd: detail.VatAmountVnd,
+            TotalVnd: detail.TotalVnd,
+            PaidAmountVnd: detail.PaidAmountVnd ?? detail.TotalVnd,
+            IssuedAt: detail.IssuedAt,
+            PaidAt: detail.PaidAt ?? DateTime.UtcNow,
+            PaymentMethod: detail.PaymentMethod ?? PaymentMethod.Cash,
+            BankReferenceCode: detail.BankReferenceCode,
+            PaymentNote: detail.PaymentNote,
+            Lines: detail.Lines
+                .Select(l => new PaymentReceiptLine(
+                    l.TierOrder,
+                    l.TierDescription,
+                    l.FromKwh,
+                    l.ToKwh,
+                    l.Kwh,
+                    l.UnitPriceVnd,
+                    l.LineAmountVnd))
+                .ToList());
+    }
+}
 
 public enum InvoiceListFilter
 {

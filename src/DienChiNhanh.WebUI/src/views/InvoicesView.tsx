@@ -17,6 +17,9 @@ import {
   CreditCard,
   ShieldCheck,
   AlertTriangle,
+  Download,
+  ExternalLink,
+  History,
 } from 'lucide-react';
 import { invoke } from '../lib/bridge';
 import {
@@ -29,12 +32,14 @@ import {
 } from '../lib/format';
 import {
   BatchIssueResultDto,
+  ContractExportResultDto,
   CreateVietQrResponse,
   InvoiceDetailDto,
   InvoiceFocusNav,
   InvoiceListFilter,
   InvoiceListItemDto,
   InvoicePreviewDto,
+  PaidInvoiceHistoryItemDto,
   PaymentMethod,
   PaymentResultDto,
   SePayVerifyResultDto,
@@ -119,7 +124,40 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [sePayChecking, setSePayChecking] = useState(false);
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const [myContractOpen, setMyContractOpen] = useState(false);
+  const [viewTab, setViewTab] = useState<'period' | 'history'>('period');
+  const [paidHistory, setPaidHistory] = useState<PaidInvoiceHistoryItemDto[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historySearch, setHistorySearch] = useState('');
+  const [exportingReceiptId, setExportingReceiptId] = useState<number | null>(null);
+  const [paymentSuccessModal, setPaymentSuccessModal] = useState<{
+    invoiceId: number;
+    invoiceNumber: string;
+    periodYear: number;
+    periodMonth: number;
+    customerCode: string;
+    customerName: string;
+    amountVnd: number;
+    paidAt: string;
+    paymentMethod: PaymentMethod;
+    bankReferenceCode?: string | null;
+    note?: string | null;
+    exportedPdfPath?: string | null;
+  } | null>(null);
   const sePayBusyRef = useRef(false);
+
+  const historySummary = useMemo(() => {
+    let totalKwh = 0;
+    let totalPaidVnd = 0;
+    for (const row of paidHistory) {
+      totalKwh += row.consumptionKwh;
+      totalPaidVnd += row.paidAmountVnd;
+    }
+    return {
+      count: paidHistory.length,
+      totalKwh,
+      totalPaidVnd,
+    };
+  }, [paidHistory]);
 
   const selectedItem = useMemo(
     () => items.find((x) => x.readingId === selectedReadingId) ?? null,
@@ -194,8 +232,30 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     [searchText, selectedReadingId, loadDocument, onToast],
   );
 
+  const loadPaidHistory = useCallback(
+    async (overrideSearch?: string) => {
+      setLoadingHistory(true);
+      try {
+        const rows = await invoke<PaidInvoiceHistoryItemDto[]>('invoices.paidHistory', {
+          searchText: overrideSearch !== undefined ? overrideSearch : historySearch,
+        });
+        setPaidHistory(rows);
+      } catch (err) {
+        onToast({
+          kind: 'error',
+          title: 'Lỗi tải lịch sử thanh toán',
+          message: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        setLoadingHistory(false);
+      }
+    },
+    [historySearch, onToast],
+  );
+
   useEffect(() => {
     if (focusNav) {
+      setViewTab('period');
       setYear(focusNav.year);
       setMonth(focusNav.month);
       setFilter('All');
@@ -206,6 +266,62 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     void loadList(year, month, filter, undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusNav, year, month, filter]);
+
+  useEffect(() => {
+    if (userRole === 'Customer' || viewTab === 'history') {
+      void loadPaidHistory();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userRole, viewTab]);
+
+  const handleExportPaymentReceiptPdf = async (invoiceId: number, invoiceNumber?: string) => {
+    if (exportingReceiptId !== null) return;
+    setExportingReceiptId(invoiceId);
+    try {
+      const res = await invoke<ContractExportResultDto>('payments.exportReceiptPdf', {
+        invoiceId,
+      });
+      if (res.cancelled) return;
+      if (res.saved && res.filePath) {
+        setPaymentSuccessModal((prev) =>
+          prev && prev.invoiceId === invoiceId
+            ? { ...prev, exportedPdfPath: res.filePath ?? null }
+            : prev,
+        );
+        onToast({
+          kind: 'success',
+          title: `Đã xuất xác nhận thanh toán PDF${invoiceNumber ? ` (${invoiceNumber})` : ''}`,
+          message: res.filePath,
+        });
+      } else if (res.fallbackPreviewOpened && res.message) {
+        onToast({
+          kind: 'info',
+          title: 'Đã mở bản xem trước để lưu PDF',
+          message: res.message,
+        });
+      }
+    } catch (err) {
+      onToast({
+        kind: 'error',
+        title: 'Lỗi xuất xác nhận thanh toán PDF',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setExportingReceiptId(null);
+    }
+  };
+
+  const handleOpenExportedPdf = async (filePath: string) => {
+    try {
+      await invoke('contracts.openExportedFile', { filePath });
+    } catch (err) {
+      onToast({
+        kind: 'error',
+        title: 'Không mở được tệp PDF',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
 
   const handleSelectRow = (row: InvoiceListItemDto) => {
     setSelectedReadingId(row.readingId);
@@ -321,14 +437,43 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         setLastCheckedAt(new Date().toLocaleTimeString('vi-VN'));
 
         if (res.paid) {
+          const targetInvoiceId = vietQrData.invoiceId;
+          const fallbackInvoiceNumber = vietQrData.invoiceNumber;
+          const fallbackAmount = vietQrData.amountVnd;
+          const fallbackCustomerCode = vietQrData.customerCode;
+          const fallbackBankRef = res.bankReferenceCode ?? vietQrData.bankReferenceCode;
+
           setVietQrModalOpen(false);
           setVietQrData(null);
-          onToast({
-            kind: 'success',
-            title: 'Xác thực thanh toán SePay thành công',
-            message: `${res.message}${res.bankReferenceCode ? ` (Mã GD: ${res.bankReferenceCode})` : ''}`,
+
+          let detail: InvoiceDetailDto | null = null;
+          try {
+            detail = await invoke<InvoiceDetailDto | null>('invoices.detail', {
+              invoiceId: targetInvoiceId,
+            });
+          } catch {
+            detail = null;
+          }
+
+          setPaymentSuccessModal({
+            invoiceId: targetInvoiceId,
+            invoiceNumber: detail?.invoiceNumber ?? fallbackInvoiceNumber,
+            periodYear: detail?.periodYear ?? year,
+            periodMonth: detail?.periodMonth ?? month,
+            customerCode: detail?.customerCodeSnapshot ?? fallbackCustomerCode,
+            customerName: detail?.customerNameSnapshot ?? issuedDoc?.customerNameSnapshot ?? '',
+            amountVnd: detail?.paidAmountVnd ?? detail?.totalVnd ?? fallbackAmount,
+            paidAt: detail?.paidAt ?? new Date().toISOString(),
+            paymentMethod: detail?.paymentMethod ?? 'BankTransfer',
+            bankReferenceCode: detail?.bankReferenceCode ?? fallbackBankRef,
+            note: detail?.paymentNote ?? res.message,
+            exportedPdfPath: null,
           });
-          await loadList(year, month, filter, selectedItem?.readingId ?? null);
+
+          await Promise.all([
+            loadList(year, month, filter, selectedItem?.readingId ?? null),
+            loadPaidHistory(),
+          ]);
         } else if (manualTrigger) {
           onToast({
             kind: res.status === 'UNDERPAID' || res.status === 'SEPAY_ERROR' || res.status === 'NOT_CONFIGURED' ? 'error' : 'info',
@@ -350,7 +495,17 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         setSePayChecking(false);
       }
     },
-    [vietQrData, year, month, filter, selectedItem?.readingId, loadList, onToast],
+    [
+      vietQrData,
+      year,
+      month,
+      filter,
+      selectedItem?.readingId,
+      issuedDoc?.customerNameSnapshot,
+      loadList,
+      loadPaidHistory,
+      onToast,
+    ],
   );
 
   useEffect(() => {
@@ -442,7 +597,44 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)]">
+            <button
+              type="button"
+              onClick={() => setViewTab('period')}
+              className={`px-3 h-7 rounded-md text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                viewTab === 'period'
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Hóa đơn theo kỳ
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewTab('history')}
+              className={`px-3 h-7 rounded-md text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                viewTab === 'history'
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              Lịch sử đã thanh toán
+              {paidHistory.length > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10.5px] font-mono ${
+                    viewTab === 'history'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                  }`}
+                >
+                  {paidHistory.length}
+                </span>
+              )}
+            </button>
+          </div>
           {userRole === 'Customer' && currentUser?.customerId && (
             <button
               type="button"
@@ -453,15 +645,17 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
               Hợp đồng của tôi
             </button>
           )}
-          <PeriodPicker
-            year={year}
-            month={month}
-            onChange={(y, m) => {
-              setYear(y);
-              setMonth(m);
-            }}
-          />
-          {canIssueRole && draftCount > 0 && (
+          {viewTab === 'period' && (
+            <PeriodPicker
+              year={year}
+              month={month}
+              onChange={(y, m) => {
+                setYear(y);
+                setMonth(m);
+              }}
+            />
+          )}
+          {viewTab === 'period' && canIssueRole && draftCount > 0 && (
             <button
               type="button"
               disabled={actionBusy || loadingList}
@@ -474,15 +668,174 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           )}
           <button
             type="button"
-            disabled={loadingList}
-            onClick={() => void loadList(year, month, filter, selectedReadingId)}
+            disabled={viewTab === 'history' ? loadingHistory : loadingList}
+            onClick={() =>
+              viewTab === 'history'
+                ? void loadPaidHistory()
+                : void loadList(year, month, filter, selectedReadingId)
+            }
             className="h-8 px-3 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)] cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${
+                (viewTab === 'history' ? loadingHistory : loadingList) ? 'animate-spin' : ''
+              }`}
+            />
             Tải lại
           </button>
         </div>
       </div>
+
+      {viewTab === 'history' ? (
+        <div className="flex-1 min-h-0 flex flex-col gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="cosmic-panel rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] p-3.5">
+              <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                Số đơn đã thanh toán
+              </div>
+              <div className="mt-1 text-[20px] font-mono font-bold text-[var(--text-primary)]">
+                {historySummary.count} hóa đơn
+              </div>
+            </div>
+            <div className="cosmic-panel rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] p-3.5">
+              <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                Tổng sản lượng đã thanh toán
+              </div>
+              <div className="mt-1 text-[20px] font-mono font-bold text-[var(--accent-text)]">
+                {formatNumber(historySummary.totalKwh)} kWh
+              </div>
+            </div>
+            <div className="cosmic-panel rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] p-3.5">
+              <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                Tổng số tiền đã thanh toán
+              </div>
+              <div className="mt-1 text-[20px] font-mono font-bold text-[var(--success-text)]">
+                {formatVnd(historySummary.totalPaidVnd)}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void loadPaidHistory(historySearch);
+              }}
+              className="relative flex-1 min-w-[220px] max-w-[360px]"
+            >
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Tìm số HĐ, kỳ (MM/yyyy), mã giao dịch..."
+                className="w-full h-8 pl-8.5 pr-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+              />
+            </form>
+            <button
+              type="button"
+              onClick={() => void loadPaidHistory(historySearch)}
+              className="h-8 px-3 rounded-lg text-[12.5px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border)] cursor-pointer"
+            >
+              Tìm kiếm
+            </button>
+          </div>
+
+          <div className="cosmic-panel flex-1 min-h-0 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden flex flex-col">
+            <div className="flex-1 overflow-auto">
+              {paidHistory.length === 0 ? (
+                <div className="py-16 px-4 text-center text-[13px] text-[var(--text-muted)]">
+                  {loadingHistory
+                    ? 'Đang tải lịch sử các đơn đã thanh toán...'
+                    : 'Chưa ghi nhận hóa đơn nào đã thanh toán.'}
+                </div>
+              ) : (
+                <table className="w-full border-collapse text-left text-[12.5px]">
+                  <thead className="sticky top-0 bg-[var(--bg-elevated)] border-b border-[var(--border)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                    <tr>
+                      <th className="py-2.5 px-3">Kỳ cước</th>
+                      <th className="py-2.5 px-3">Số hóa đơn</th>
+                      {userRole !== 'Customer' && <th className="py-2.5 px-3">Khách hàng</th>}
+                      <th className="py-2.5 px-3">Công tơ / Sản lượng</th>
+                      <th className="py-2.5 px-3 text-right">Đã thanh toán</th>
+                      <th className="py-2.5 px-3">Hình thức &amp; Mã GD</th>
+                      <th className="py-2.5 px-3">Thời gian thu</th>
+                      <th className="py-2.5 px-3 text-right">Xác nhận PDF</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]">
+                    {paidHistory.map((row) => (
+                      <tr key={row.invoiceId} className="hover:bg-[var(--bg-hover)]/60">
+                        <td className="py-2.5 px-3 font-mono font-medium text-[var(--text-primary)]">
+                          {formatPeriod(row.periodYear, row.periodMonth)}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono font-semibold text-[var(--accent-text)]">
+                          {row.invoiceNumber}
+                        </td>
+                        {userRole !== 'Customer' && (
+                          <td className="py-2.5 px-3">
+                            <span className="font-mono text-[11px] text-[var(--text-muted)] mr-1">
+                              {row.customerCode}
+                            </span>
+                            {row.customerName}
+                          </td>
+                        )}
+                        <td className="py-2.5 px-3 font-mono text-[12px]">
+                          {row.meterSerialNumber} · {formatNumber(row.consumptionKwh)} kWh
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-[var(--success-text)]">
+                          {formatVnd(row.paidAmountVnd)}
+                        </td>
+                        <td className="py-2.5 px-3 text-[12px]">
+                          <div className="font-medium text-[var(--text-primary)]">
+                            {formatPaymentMethodText(row.paymentMethod)}
+                          </div>
+                          {row.bankReferenceCode && (
+                            <div className="font-mono text-[11px] text-[var(--text-muted)]">
+                              {row.bankReferenceCode}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[11.5px] text-[var(--text-secondary)]">
+                          {formatDateTime(row.paidAt)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={exportingReceiptId !== null}
+                              onClick={() =>
+                                void handleExportPaymentReceiptPdf(row.invoiceId, row.invoiceNumber)
+                              }
+                              className="h-7 px-2.5 rounded-md text-[11.5px] font-semibold bg-rose-600 hover:bg-rose-500 text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              {exportingReceiptId === row.invoiceId ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Download className="w-3 h-3" />
+                              )}
+                              Xuất xác nhận PDF
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void invoke('invoices.printNative', { invoiceId: row.invoiceId })}
+                              title="Xem phiếu hóa đơn A4"
+                              className="h-7 px-2 rounded-md text-[11.5px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border)] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Printer className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Filter & Search Bar */}
       <div className="flex flex-wrap items-center gap-2.5">
@@ -873,6 +1226,24 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                   </button>
                 )}
 
+                {issuedDoc && issuedDoc.isPaid && (
+                  <button
+                    type="button"
+                    disabled={actionBusy || exportingReceiptId !== null}
+                    onClick={() =>
+                      void handleExportPaymentReceiptPdf(issuedDoc.invoiceId, issuedDoc.invoiceNumber)
+                    }
+                    className="h-9 px-3.5 rounded-lg text-[12.5px] font-semibold bg-rose-600 hover:bg-rose-500 text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  >
+                    {exportingReceiptId === issuedDoc.invoiceId ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Download className="w-4 h-4" />
+                    )}
+                    Xuất xác nhận thanh toán (PDF)
+                  </button>
+                )}
+
                 {issuedDoc && (
                   <button
                     type="button"
@@ -889,6 +1260,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           )}
         </div>
       </div>
+        </>
+      )}
 
       <ConfirmModal
         open={confirmMode === 'issue'}
@@ -1195,6 +1568,127 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                   Kiểm tra giao dịch ngay
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Persistent Payment Success Pop-up (ONLY closes when user clicks 'OK') */}
+      {paymentSuccessModal && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4">
+          <div className="animate-modal-in w-full max-w-[490px] rounded-2xl bg-[var(--bg-surface)] border border-emerald-500/40 shadow-2xl overflow-hidden">
+            <div className="px-6 py-5 bg-emerald-500/12 border-b border-emerald-500/25 flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-md">
+                <CheckCircle2 className="w-7 h-7" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-[17px] font-bold text-[var(--text-primary)]">
+                  Thanh toán thành công!
+                </h3>
+                <p className="text-[12.5px] text-[var(--text-secondary)]">
+                  Hệ thống đã gạch nợ hóa đơn {paymentSuccessModal.invoiceNumber} (Kỳ{' '}
+                  {formatPeriod(paymentSuccessModal.periodYear, paymentSuccessModal.periodMonth)}).
+                </p>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border)] space-y-2 text-[12.5px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--text-muted)]">Số tiền đã thanh toán</span>
+                  <span className="text-[19px] font-mono font-bold text-emerald-500">
+                    {formatVnd(paymentSuccessModal.amountVnd)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
+                  <span className="text-[var(--text-muted)]">Khách hàng</span>
+                  <span className="font-semibold text-[var(--text-primary)] text-right">
+                    {paymentSuccessModal.customerCode}
+                    {paymentSuccessModal.customerName ? ` – ${paymentSuccessModal.customerName}` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--text-muted)]">Số hóa đơn / Kỳ cước</span>
+                  <span className="font-mono font-semibold text-[var(--text-primary)]">
+                    {paymentSuccessModal.invoiceNumber} ·{' '}
+                    {formatPeriod(paymentSuccessModal.periodYear, paymentSuccessModal.periodMonth)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--text-muted)]">Phương thức</span>
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {formatPaymentMethodText(paymentSuccessModal.paymentMethod)}
+                  </span>
+                </div>
+                {paymentSuccessModal.bankReferenceCode && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--text-muted)]">Mã tham chiếu / GD</span>
+                    <span className="font-mono text-[var(--text-primary)]">
+                      {paymentSuccessModal.bankReferenceCode}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--text-muted)]">Thời gian xác nhận</span>
+                  <span className="font-mono text-[var(--text-primary)]">
+                    {formatDateTime(paymentSuccessModal.paidAt)}
+                  </span>
+                </div>
+              </div>
+
+              {paymentSuccessModal.exportedPdfPath && (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2 text-[12px]">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-emerald-500">
+                      Đã lưu Giấy xác nhận thanh toán (.pdf)
+                    </div>
+                    <div className="font-mono text-[11px] text-[var(--text-secondary)] truncate">
+                      {paymentSuccessModal.exportedPdfPath}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenExportedPdf(paymentSuccessModal.exportedPdfPath!)}
+                    className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3 h-3" /> Mở PDF
+                  </button>
+                </div>
+              )}
+
+              <div className="text-[11.5px] text-[var(--text-muted)]">
+                Bạn có thể xuất ngay Giấy xác nhận thanh toán bản PDF hoặc xem lại bất kỳ lúc nào trong tab{' '}
+                <strong>Lịch sử đã thanh toán</strong>. Bấm <strong>OK</strong> để đóng thông báo này.
+              </div>
+            </div>
+
+            <div className="px-6 py-3.5 bg-[var(--bg-elevated)] border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={exportingReceiptId !== null}
+                onClick={() =>
+                  void handleExportPaymentReceiptPdf(
+                    paymentSuccessModal.invoiceId,
+                    paymentSuccessModal.invoiceNumber,
+                  )
+                }
+                className="h-9 px-3.5 rounded-lg text-[12.5px] font-semibold bg-rose-600 hover:bg-rose-500 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {exportingReceiptId === paymentSuccessModal.invoiceId ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                Xuất xác nhận thanh toán (PDF)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPaymentSuccessModal(null)}
+                className="h-9 px-6 rounded-lg text-[13px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+              >
+                OK
+              </button>
             </div>
           </div>
         </div>

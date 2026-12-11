@@ -273,6 +273,8 @@ public static class ContractDocumentGenerator
             Số hợp đồng: <strong class="mono">{{H(data.ContractNumber)}}</strong>
             &nbsp;|&nbsp;
             <span class="meta-pill">Mã HĐ điện tử: {{H(data.ElectronicContractCode)}}</span>
+            &nbsp;|&nbsp;
+            <span style="display:inline-block;background:#dcfce7;color:#166534;border:1px solid #86efac;padding:2px 10px;border-radius:999px;font-family:'Segoe UI',sans-serif;font-size:11.5px;font-weight:700;">&#10004; ĐÃ KÝ XÁC THỰC · {{data.SignedDate:dd/MM/yyyy}}</span>
           </div>
         </div>
 
@@ -373,9 +375,12 @@ public static class ContractDocumentGenerator
             </td>
             <td style="width:50%;text-align:center;vertical-align:top;">
               <div class="bold">ĐẠI DIỆN BÊN MUA ĐIỆN (BÊN B)</div>
-              <div class="italic" style="font-size:11.5px;">(Ký, ghi rõ họ tên hoặc xác nhận điện tử)</div>
-              <div style="height:54px;"></div>
-              <div class="bold">{{H(data.CustomerFullName)}}</div>
+              <div class="italic" style="font-size:11.5px;color:#0f766e;">(Đã ký xác nhận · {{data.SignedDate:dd/MM/yyyy}})</div>
+              <div style="margin-top:10px;display:inline-block;border:1px dashed #64748b;background:#f8fafc;color:#334155;padding:6px 12px;font-size:11px;">
+                Khách hàng: <strong>{{H(data.CustomerCode)}}</strong><br/>
+                Trạng thái: {{H(data.StatusLabel)}}
+              </div>
+              <div class="bold" style="margin-top:8px;">{{H(data.CustomerFullName)}}</div>
             </td>
           </tr>
         </table>
@@ -534,7 +539,7 @@ public static class ContractDocumentGenerator
 
         sb.AppendLine(BuildParagraph("HỢP ĐỒNG MUA BÁN ĐIỆN", bold: true, align: "center", sizeHalfPts: 32, colorHex: "0B3D91", spaceBefore: 160, spaceAfter: 40));
         sb.AppendLine(BuildParagraph($"(Mục đích: {ContractDocumentData.FormatCustomerType(data.CustomerType)})", bold: true, align: "center", sizeHalfPts: 24, spaceAfter: 40));
-        sb.AppendLine(BuildParagraph($"Số hợp đồng: {data.ContractNumber}   |   Mã HĐ điện tử: {data.ElectronicContractCode}", bold: true, align: "center", sizeHalfPts: 22, colorHex: "0F766E", spaceAfter: 140));
+        sb.AppendLine(BuildParagraph($"Số hợp đồng: {data.ContractNumber}   |   Mã HĐ điện tử: {data.ElectronicContractCode}   |   ĐÃ KÝ XÁC THỰC ({data.SignedDate:dd/MM/yyyy})", bold: true, align: "center", sizeHalfPts: 22, colorHex: "0F766E", spaceAfter: 140));
 
         sb.AppendLine(BuildParagraph(
             "Căn cứ Luật Điện lực số 61/2024/QH15; Luật Giao dịch điện tử số 20/2023/QH15; Quyết định 2892/QĐ-BCT ngày 31/10/2026 của Bộ Công Thương và các quy định pháp luật hiện hành. Hai bên thống nhất ký kết Hợp đồng mua bán điện với các điều khoản sau:",
@@ -603,8 +608,8 @@ public static class ContractDocumentGenerator
             ],
             [
                 ("ĐẠI DIỆN BÊN MUA ĐIỆN (BÊN B)", true, "0F172A", 24),
-                ("(Ký, ghi rõ họ tên hoặc xác nhận điện tử)", false, "475569", 20),
-                ("", false, "0F172A", 20),
+                ($"(Đã ký xác nhận · {data.SignedDate:dd/MM/yyyy})", false, "0F766E", 20),
+                ($"Mã KH: {data.CustomerCode} ({data.StatusLabel})", false, "475569", 20),
                 ("", false, "0F172A", 20),
                 (data.CustomerFullName, true, "0F172A", 24)
             ]));

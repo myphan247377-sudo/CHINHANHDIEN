@@ -379,8 +379,8 @@ internal static class PortalHtml
             <input id="reqName" type="text" placeholder="Nguyễn Văn A" />
           </div>
           <div class="field">
-            <label for="reqPhone">Số điện thoại liên hệ</label>
-            <input id="reqPhone" type="text" placeholder="090xxxxxxx" />
+            <label for="reqPhone">Số điện thoại liên hệ (tối đa 10 số)</label>
+            <input id="reqPhone" type="tel" inputmode="numeric" maxlength="10" placeholder="0901234567" oninput="this.value=this.value.replace(/\D/g,'').slice(0,10)" />
           </div>
         </div>
         <div class="field" style="margin-top:10px;">
@@ -637,11 +637,17 @@ internal static class PortalHtml
 
     async function submitPortalRequest() {
       hideAlert('reqAlert');
+      const phoneVal = document.getElementById('reqPhone').value.replace(/\D/g, '').slice(0, 10);
+      document.getElementById('reqPhone').value = phoneVal;
+      if (phoneVal.length > 10 || (phoneVal.length > 0 && !/^\d+$/.test(phoneVal))) {
+        showAlert('reqAlert', 'Số điện thoại chỉ được nhập chữ số và tối đa 10 chữ số.', false);
+        return;
+      }
       const payload = {
         customerCode: document.getElementById('reqCustomerCode').value.trim() || null,
         requestType: document.getElementById('reqType').value,
         applicantName: document.getElementById('reqName').value.trim(),
-        phone: document.getElementById('reqPhone').value.trim(),
+        phone: phoneVal,
         address: document.getElementById('reqAddress').value.trim(),
         description: document.getElementById('reqDesc').value.trim()
       };

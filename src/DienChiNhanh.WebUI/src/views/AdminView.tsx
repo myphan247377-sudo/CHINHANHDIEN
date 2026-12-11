@@ -82,7 +82,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [savingUser, setSavingUser] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
-  const [confirmDeleteUserOpen, setConfirmDeleteUserOpen] = useState(false);
+  const [deleteTargetUser, setDeleteTargetUser] = useState<UserDto | null>(null);
   const [userSearch, setUserSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'customer' | 'staff'>('all');
   const [revealedPasswordIds, setRevealedPasswordIds] = useState<Record<number, boolean>>({});
@@ -106,6 +106,19 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
   const [savingSePay, setSavingSePay] = useState(false);
   const [testingSePay, setTestingSePay] = useState(false);
   const [sePayTestResult, setSePayTestResult] = useState<SePayTestConnectionResultDto | null>(null);
+
+  const activeAdminCount = React.useMemo(
+    () => users.filter((u) => u.role === 'Admin' && u.isActive).length,
+    [users],
+  );
+
+  const canDeleteSubordinate = useCallback(
+    (u: UserDto) =>
+      currentUser.role === 'Admin' &&
+      u.id !== currentUser.id &&
+      !(u.role === 'Admin' && u.isActive && activeAdminCount <= 1),
+    [currentUser.id, currentUser.role, activeAdminCount],
+  );
 
   const uniqueActiveCustomers = React.useMemo(() => {
     const map = new Map<number, CustomerMeterDto>();
@@ -346,19 +359,25 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
   };
 
   const handleDeleteUser = async () => {
-    if (!editingId || savingUser) return;
+    const target = deleteTargetUser;
+    if (!target || savingUser) return;
     setSavingUser(true);
     try {
-      await invoke('users.delete', { userId: editingId });
-      setConfirmDeleteUserOpen(false);
+      await invoke('users.delete', { userId: target.id });
+      setDeleteTargetUser(null);
+      if (editingId === target.id) {
+        startNewUser();
+      }
       onToast({
         kind: 'success',
-        message: `Đã xóa tài khoản '${username}'.`,
+        message: `Đã xóa vĩnh viễn tài khoản '@${target.username}' (${target.fullName}).`,
       });
-      await loadUsers(null);
+      await loadUsers(editingId === target.id ? null : selectedUserId);
+      await loadAudit();
     } catch (err) {
       onToast({
         kind: 'error',
+        title: 'Không thể xóa tài khoản',
         message: err instanceof Error ? err.message : String(err),
       });
     } finally {
@@ -549,6 +568,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
                     <th className="py-2.5 px-3">Vai trò</th>
                     <th className="py-2.5 px-3">Mật khẩu</th>
                     <th className="py-2.5 px-3 text-center">Trạng thái</th>
+                    <th className="py-2.5 px-3 text-right">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]">
@@ -637,6 +657,23 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
                             {u.isActive ? 'Hoạt động' : 'Đã khóa'}
                           </span>
                         </td>
+                        <td className="py-2.5 px-3 text-right" onClick={(e) => e.stopPropagation()}>
+                          {canDeleteSubordinate(u) ? (
+                            <button
+                              type="button"
+                              disabled={savingUser}
+                              onClick={() => setDeleteTargetUser(u)}
+                              title={`Xóa vĩnh viễn tài khoản '${u.username}'`}
+                              className="h-6.5 px-2 rounded-md text-[11px] font-medium bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger)]/30 hover:opacity-85 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3 h-3" /> Xóa
+                            </button>
+                          ) : (
+                            <span className="text-[10.5px] text-[var(--text-muted)]">
+                              {u.id === currentUser.id ? 'Tài khoản của bạn' : 'Admin gốc'}
+                            </span>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
@@ -672,16 +709,19 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
                       </>
                     )}
                   </button>
-                  {selectedUserId !== currentUser.id && (
-                    <button
-                      type="button"
-                      disabled={savingUser}
-                      onClick={() => setConfirmDeleteUserOpen(true)}
-                      className="h-7 px-2.5 rounded-md text-[11.5px] font-medium bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger)]/30 hover:opacity-85 flex items-center gap-1 cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" /> Xóa
-                    </button>
-                  )}
+                  {(() => {
+                    const target = users.find((x) => x.id === selectedUserId);
+                    return target && canDeleteSubordinate(target) ? (
+                      <button
+                        type="button"
+                        disabled={savingUser}
+                        onClick={() => setDeleteTargetUser(target)}
+                        className="h-7 px-2.5 rounded-md text-[11.5px] font-medium bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger)]/30 hover:opacity-85 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" /> Xóa
+                      </button>
+                    ) : null;
+                  })()}
                 </div>
               )}
             </div>
@@ -1127,14 +1167,18 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onToast }) =>
         </div>
       )}
       <ConfirmModal
-        open={confirmDeleteUserOpen}
-        title="Xóa tài khoản"
-        message={`Bạn có chắc muốn xóa vĩnh viễn tài khoản '${username}'?`}
+        open={deleteTargetUser !== null}
+        title="Xóa tài khoản dưới quyền"
+        message={
+          deleteTargetUser
+            ? `Bạn có chắc muốn xóa vĩnh viễn tài khoản '@${deleteTargetUser.username}' (${deleteTargetUser.fullName} – ${formatRoleName(deleteTargetUser.role)})? Hành động này không thể hoàn tác.`
+            : ''
+        }
         confirmLabel="Xóa tài khoản"
         variant="danger"
         busy={savingUser}
         onConfirm={() => void handleDeleteUser()}
-        onCancel={() => setConfirmDeleteUserOpen(false)}
+        onCancel={() => setDeleteTargetUser(null)}
       />
     </div>
   );
