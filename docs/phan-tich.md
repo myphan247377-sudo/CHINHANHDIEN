@@ -19,7 +19,7 @@ Tại Việt Nam, chi nhánh điện lực cấp quận/huyện là đơn vị t
 - **Nghị định `123/2020/NĐ-CP` & Thông tư `78/2021/TT-BTC`**: phát hành HĐĐT định dạng XML, chữ ký số và mã xác thực Cơ quan Thuế (CQT).
 
 ### 1.3. Phạm vi & Tuyên bố mô phỏng
-- **Trong phạm vi (In-scope):** Toàn bộ 7 phân hệ nghiệp vụ bán lẻ điện cấp chi nhánh (`P1`–`P7`): Quản lý KH & HĐMBĐ, Công tơ & Ghi/Phúc tra chỉ số, Biểu giá động & Tính tiền – Phát hành HĐĐT, Thu tiền – VietQR – Công nợ – Cắt/Đóng điện, CSKH & Thông báo đa kênh, Báo cáo KPI & Thuế, Quản trị RBAC & Audit Log; kết hợp Trợ lý AI Insights và OCR ảnh công tơ.
+- **Trong phạm vi (In-scope):** Toàn bộ 7 phân hệ nghiệp vụ bán lẻ điện cấp chi nhánh (`P1`–`P7`): Quản lý KH & HĐMBĐ, Công tơ & Ghi/Phúc tra chỉ số, Biểu giá động & Tính tiền – Phát hành HĐĐT, Thu tiền – VietQR/SePay – Công nợ – Cắt/Đóng điện, CSKH & Thông báo đa kênh, Báo cáo KPI & Thuế, Quản trị RBAC & Audit Log; kết hợp OCR ảnh công tơ (`MeterOcrService`, phần Trợ lý AI Insights đã gỡ bỏ ở `v5.0.5`).
 - **Ngoài phạm vi (Out-of-scope):** Điều độ lưới điện SCADA, thị trường phát điện cạnh tranh, hạch toán lương và vật tư xây lắp.
 - > [!IMPORTANT]
   > **Tuyên bố mô phỏng (Sandbox/Mock):** Trong phạm vi đồ án, 04 hệ thống ngoài (`E7` Đo xa AMR/AMI, `E8` Cổng HĐĐT Tổng cục Thuế & HSM, `E9` Ngân hàng/VietQR/SFTP, `E10` Zalo OA/SMS/Email) được triển khai qua giao diện API chuẩn và **môi trường giả lập (Sandbox/Mock)** nội bộ, không đấu nối dữ liệu sản xuất thật của EVN hay Tổng cục Thuế.

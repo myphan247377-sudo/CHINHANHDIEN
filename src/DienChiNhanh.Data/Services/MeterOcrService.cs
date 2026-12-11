@@ -105,7 +105,7 @@ public sealed class MeterOcrService
             RawText: string.Empty,
             AnomalyWarning: visionFallbackNote ?? "Chưa cấu hình API Key AI nên chỉ nhận diện ảnh chụp đặt tên theo mẫu hoặc nhập trực tiếp.",
             IsSuspicious: true,
-            Explanation: "Để OCR mọi ảnh chụp công tơ bất kỳ, hãy cấu hình API Key trong mục Trợ lý AI hoặc đặt tên ảnh kèm chỉ số (VD: KH001_1375.png).");
+            Explanation: "Để OCR mọi ảnh chụp công tơ bất kỳ, hãy cấu hình API Key AI cục bộ hoặc đặt tên ảnh kèm chỉ số (VD: KH001_1375.png).");
     }
 
     public static (bool IsSuspicious, string? Warning) EvaluateAnomaly(

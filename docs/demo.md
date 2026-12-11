@@ -15,7 +15,7 @@
 | **1:00 – 2:15** | Chuyển sang **NV Ghi chỉ số (`E2`)** tại **Ghi chỉ số**: chọn kỳ `11/2026`, đồng bộ đo xa AMR hoặc nhập/OCR ảnh công tơ cho `PE01001289` (`12.450 → 12.800` = `350 kWh`), đồng thời nhập 1 hộ tăng đột biến `>= +30%`. | Chỉ ra hệ thống tự gắn cờ `CANH_BAO_BAT_THUONG` cho ca `>= ±30%` và **chặn tính tiền**; đăng nhập **NV Kinh doanh (`E3`)** mở **Phiếu phúc tra** đối chiếu ảnh chụp và phê duyệt khóa sổ (`TrangThaiDuyet = 2`). |
 | **2:15 – 3:45** | Vào **Tính tiền & Phát hành HĐĐT**: chạy **Tính tiền nháp** và kiểm tra chi tiết `PE01001289` (`100×1.901 + 100×2.289 + 150×2.894 = 853.100`, VAT 8% = `68.248`, Tổng **`921.348 đ`**). Điểm qua nhanh ca `PE01001290` (2 hộ = `1.155.082 đ`) & `PE01001295` (KD 3 giá = `6.443.496 đ`). Nhấn **Ký số & Phát hành HĐĐT**. | Nhấn mạnh dùng chung 1 hàm thuần `decimal` 128-bit (`AwayFromZero`), sinh XML chuẩn NĐ `123/2020/NĐ-CP`, cấp `MaCQT` 32 ký tự (hoặc chuyển `CHO_CAP_MA` khi giả lập mất cổng Thuế). Mở **Xem & In A4** trình bày mẫu HĐĐT chuẩn NĐ 123 + Chữ ký số + VietQR. |
 | **3:45 – 5:00** | Mở **Cổng khách hàng `/portal`** trên trình duyệt: tra cứu `PE01001289`, xem biểu đồ tiêu thụ & bảng kê 5 bậc, nhấn **Thanh toán VietQR** và kích hoạt mô phỏng Webhook ngân hàng (`HMAC-SHA256`). | Chứng minh hóa đơn trên Desktop chuyển tức thì sang **ĐÃ THU** (qua SignalR), thử gửi lại Webhook cùng `MaThamChieuNH` bị trả `409 Conflict` (Idempotency chống gạch nợ trùng). Minh họa thêm ca **hủy lệnh cắt điện** khi KH vừa nộp VietQR. |
-| **5:00 – 6:30** | Mở **00. Tổng quan (Dashboard 12 tháng)**, **Báo cáo Doanh thu – VAT – Tuổi nợ** (xuất Excel/PDF), **Nhật ký Audit Log** và hỏi nhanh **Trợ lý AI Insights** về công nợ/sản lượng kỳ `11/2026`. | Tổng kết: đáp ứng trọn vẹn `18 FR`, `8 NFR`, `20/20 Test Cases` và các tính năng tăng cường (`AI Insights`, `OCR`, `SignalR`, `Auto-update`). |
+| **5:00 – 6:30** | Mở **00. Tổng quan**, **06. Báo cáo đối chiếu** (VAT – Tuổi nợ, xuất CSV), **07. Tài khoản & Nhật ký** (RBAC 6 vai trò, Cấu hình SePay, Audit Log) và trình diễn thanh toán **VietQR TPBank + xác thực SePay** bằng tài khoản `khachhang`. | Tổng kết: đáp ứng trọn vẹn `18 FR`, `8 NFR`, `20/20 Test Cases` (`81/81` tests xanh ở `v5.0.6`) và các tính năng tăng cường (`OCR công tơ`, `SePay`, `SignalR`, `Auto-update`). |
 
 *(Phiên bản rút gọn 5 phút: giữ nguyên mạch `Biểu giá 5 bậc & đa mục đích → Cảnh báo ±30% & Phúc tra → Phát hành HĐĐT PE01001289 (921.348 đ) & In A4 → Thanh toán VietQR trên /portal & Webhook 409 → Dashboard & Báo cáo`.)*
 
@@ -31,7 +31,7 @@
 6. **Slide 6 – Thiết kế CSDL 18 bảng chuẩn 3NF & Tối ưu SQL Server:** ERD 18 bảng, `UX_HoaDon_Goc`, `UX_ThanhToan_Ref`, `sp_PhatHienBatThuongChiSo` (`±30%`).
 7. **Slide 7 – Kiến trúc phần mềm & Bảo mật:** `.NET 10` (`Core`, `Data`, `Api /api/v1`, `WebUI`, `Desktop WPF+WebView2`), SignalR, Lockout `423`, Webhook `HMAC-SHA256`, `RowVersion` `409`.
 8. **Slide 8 – Thuật toán tính tiền & 5 Ví dụ kiểm chứng:** Trình bày `TariffCalculator` (`decimal`), đối chiếu trực tiếp số liệu `921.348`, `1.155.082`, `6.443.496`, `1.264.248`, `1.355.141`.
-9. **Slide 9 – Demo trực tiếp & Tính năng mở rộng:** Luồng khép kín Desktop + `/portal` VietQR + In HĐĐT A4 + Trợ lý AI Insights & OCR công tơ.
+9. **Slide 9 – Demo trực tiếp & Tính năng mở rộng:** Luồng khép kín Desktop + `/portal` + VietQR/SePay + In HĐĐT A4 + OCR công tơ.
 10. **Slide 10 – Kiểm thử 20 Test Cases, Kết quả & Hướng phát triển:** Kết quả kiểm thử xUnit trên SQL Server, hạn chế mô phỏng và định hướng công tơ 2 chiều / giá 2 thành phần / VNeID.
 
 ---

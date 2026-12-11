@@ -1,5 +1,7 @@
 # Prompt Triển khai Đồng bộ Electricity bill ProMax (Giai đoạn 5 – Theo báo cáo `N1.docx`)
 
+> **Trạng thái tài liệu:** Lộ trình 6 pha (`GĐ5.1` → `GĐ5.6`) dưới đây **đã hoàn thành** ở mốc `v5.0.0`, và dự án tiếp tục được nâng cấp lên phiên bản **`v5.0.6`** (xem nhật ký thực tế tại [TIEN-DO.md](TIEN-DO.md)). Phần nội dung dưới đây được giữ làm tài liệu đặc tả tham chiếu gốc.
+
 Bạn nhận workspace `DienChiNhanh` đang chạy ở phiên bản **`v4.2.0`** (đã có sẵn 5 project `.NET 10`: `Core`, `Data`, `Api`, `WebUI`, `Desktop` + `Tests` với `56` bài kiểm thử xanh trên Microsoft SQL Server, chạy song song 2 chế độ `DirectSql`/`ApiServer + SignalR`, kèm Trợ lý AI Insights, OCR ảnh công tơ và Auto-update GitHub Releases).
 
 Đề tài gốc (Nhóm 1 – Lớp D 12.48.02, Trường ĐH Tài chính – Ngân hàng Hà Nội, GVHD Vũ Bá Anh):
