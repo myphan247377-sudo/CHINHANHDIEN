@@ -1,30 +1,32 @@
-# Biên bản Nghiệm thu & Truy vết Yêu cầu – Electricity bill ProMax (`DienChiNhanh v5.0.6`)
+# Biên bản Nghiệm thu & Truy vết Yêu cầu – Electricity bill ProMax (`DienChiNhanh v5.0.7`)
 
-> **Nguyên tắc trung thực:** Tài liệu này ghi nhận kết quả kiểm thử tự động thực tế chạy tại phiên bản **`v5.0.6`** trên SQL Server `.\SQLEXPRESS` (`.NET 10.0.404`), cùng các hạng mục nâng cấp từ `v5.0.1` đến `v5.0.6` và checklist thao tác UI thủ công trên Windows ở Phần 3.
+> **Nguyên tắc trung thực:** Tài liệu này ghi nhận kết quả kiểm thử tự động thực tế chạy tại phiên bản **`v5.0.7`** trên SQL Server `.\SQLEXPRESS` (`.NET 10.0.404`), cùng các hạng mục nâng cấp từ `v5.0.1` đến `v5.0.7` và checklist thao tác UI thủ công trên Windows ở Phần 3.
 
 ---
 
-## Phần 1. Kết quả kiểm thử đã quan sát (`v5.0.6`)
+## Phần 1. Kết quả kiểm thử đã quan sát (`v5.0.7`)
 
 | Lệnh đã chạy (`.NET 10.0.404` + `.\SQLEXPRESS`) | Kết quả quan sát thực tế |
 |---|---|
-| `dotnet build DienChiNhanh.sln -c Release` | `Build succeeded. 0 Error(s), 4 Warning(s)` *(chỉ gồm cảnh báo NuGet `NU1903` ở gói trung gian `Microsoft.Bcl.Cryptography 10.0.2`)* (`12.50 s`) |
-| `dotnet test DienChiNhanh.sln -c Release --no-build --verbosity minimal` | **`Total: 81, Passed: 81, Failed: 0, Skipped: 0`** (`31 s`) |
+| `npm run build` (`tsc -b && vite build` tại `DienChiNhanh.WebUI`) | Thoát mã `0`, sinh `src/DienChiNhanh.Desktop/Assets/webui/index.html` (`573.48 kB`, `gzip: 140.24 kB`, `3.60 s`) |
+| `dotnet build DienChiNhanh.sln -c Release` | `Build succeeded. 0 Error(s), 4 Warning(s)` *(chỉ gồm cảnh báo NuGet `NU1903` ở gói trung gian `Microsoft.Bcl.Cryptography 10.0.2`)* (`15.88 s`) |
+| `dotnet test DienChiNhanh.sln -c Release --no-build --verbosity minimal` | **`Total: 81, Passed: 81, Failed: 0, Skipped: 0`** (`32 s`) |
 | Kiểm tra CSDL test tạm sau chạy (`sqlcmd -S ".\SQLEXPRESS" -E`) | `(0 rows affected)` – không còn tồn đọng `DienChiNhanh_Test_*` |
 
-### 1.1. Các hạng mục bổ sung & nâng cấp sau mốc `v5.0.0` (`v5.0.1` → `v5.0.6`)
+### 1.1. Các hạng mục bổ sung & nâng cấp sau mốc `v5.0.0` (`v5.0.1` → `v5.0.7`)
 - **`v5.0.1`:** Nhúng sẵn cấu hình kết nối mặc định trong `DatabaseConfig.cs` để bản phát hành chạy ngay trên máy sạch; đồng bộ GitHub Releases & Auto-update 1-Click với kho `myphan247377-sudo/CHINHANHDIEN`.
 - **`v5.0.2`:** Hỗ trợ xóa vĩnh viễn khách hàng kèm dữ liệu liên quan (`DeleteMeterAsync(..., forceCascade)` và `?force=true` trên API).
 - **`v5.0.3`–`v5.0.4`:** Ràng buộc tài khoản `Customer` gắn 1-1 với hộ đang cấp điện (`IsActive = true`), tạo đồng bộ tài khoản ngay khi thêm hộ mới, cô lập hóa đơn/bản in theo `onlyCustomerId`, loại bỏ hóa đơn `Draft`/`PendingTaxCode`/`Adjusted` khỏi báo cáo & cổng KH.
 - **`v5.0.5`:** Thanh toán trực tuyến **VietQR động TPBank (`10007032005`)** cho tài khoản `Customer`, đồng bộ thương hiệu `Electricity bill ProMax`, giới hạn xem/sửa cấu hình SQL Server chỉ dành cho `Admin`, và gỡ bỏ hoàn toàn chức năng Trợ lý AI Insights (giữ nguyên `MeterOcrService` OCR công tơ).
 - **`v5.0.6`:** Tích hợp **tự động xác thực giao dịch ngân hàng qua SePay** (`SePayConfig`, `SePayVerificationService`) hỗ trợ cả **SePay API polling** (`POST /api/v1/payments/verify-sepay`) và **SePay Webhook** (`POST /api/v1/payments/sepay-webhook`, header `Authorization: Apikey ...`), tự gạch nợ idempotent (`SEPAY-...`), hủy lệnh cắt điện chờ xử lý, phát lệnh tái lập cấp điện và tab **Cấu hình SePay** cho `Admin`.
+- **`v5.0.7`:** Đồng bộ toàn bộ tài liệu dự án (`README.md`, `AGENTS.md`, `BAT-DAU.md`, `PROMPT-TRIEN-KHAI.md`, `docs/*.md`, `wpf-desktop/SKILL.md`), cập nhật chuỗi phiên bản & thông báo OCR trong mã nguồn, build lại `WebUI` nhúng và phát hành tag `v5.0.7`.
 
 ---
 
 ## Phần 2. Ma trận Truy vết & Nghiệm thu theo `N1.docx` (Giai đoạn 5)
 
 ### 2.1. Truy vết 18 Yêu cầu chức năng (`FR-01` → `FR-18`)
-| Mã FR | Tên yêu cầu | Hiện thực kỹ thuật `v5.0.6` | Trạng thái |
+| Mã FR | Tên yêu cầu | Hiện thực kỹ thuật `v5.0.7` | Trạng thái |
 |---|---|---|---|
 | `FR-01` | Quản lý hồ sơ KH (`PE...`, CCCD/MST, SĐT, Email, xóa mềm) | `Customer` + `CustomerCategory` + `CustomerMeterService` + `/api/v1/customers` + `CustomersView` | **Đạt** |
 | `FR-02` | Quản lý HĐMBĐ & số hộ dùng chung ($N_{\text{hộ}} \ge 1$) | `ElectricityContract` + `ContractService` + `CK_ElectricityContracts_HouseholdCount` + `Stage5OperationsView` | **Đạt** |
@@ -46,7 +48,7 @@
 | `FR-18` | Phân quyền 6 vai trò RBAC, Lockout 423, Audit Log trước–sau | `UserRole` (`Admin`..`Customer`) + `AuthService` (lockout 5 lần -> `423`) + `AuditService.LogWithDiffAsync` | **Đạt** |
 
 ### 2.2. Bộ 20 Ca kiểm thử chuẩn theo Bảng 5.1 báo cáo `N1.docx`
-| Mã TC | UC | Kịch bản kiểm thử | Kiểm thử tự động xác nhận (`v5.0.6`) | Trạng thái |
+| Mã TC | UC | Kịch bản kiểm thử | Kiểm thử tự động xác nhận (`v5.0.7`) | Trạng thái |
 |---|---|---|---|---|
 | `TC01` | `UC01` | Sai mật khẩu 5 lần liên tiếp | `Stage5WorkflowAndApiTests.TC01_LoginLockout_FiveWrongAttemptsReturns423_AndRefreshTokenWorks` (`423` + AuditLog + Refresh) | **Đạt** |
 | `TC02` | `UC01` | Kiểm tra phân quyền RBAC chéo | `Stage5WorkflowAndApiTests.TC02_RbacMatrix_EnforcesSixRolesAcrossV1Endpoints` (`403` / `200`) | **Đạt** |
@@ -71,7 +73,7 @@
 
 ---
 
-## Phần 3. Checklist kiểm tra trực quan thủ công trên Windows (`v5.0.6`)
+## Phần 3. Checklist kiểm tra trực quan thủ công trên Windows (`v5.0.7`)
 1. Khởi chạy `artifacts/release/DienChiNhanh.Desktop.exe` ở cả chế độ `DirectSql` và `ApiServer + SignalR` (khi chạy `DienChiNhanh.Api.exe`); xác nhận chỉ tài khoản `Admin` mới thấy thông tin máy chủ và nút **Cấu hình kết nối SQL Server**.
 2. Đăng nhập thử cả 6 vai trò (`admin`, `giamdoc`, `nvkd01`, `ghidien`, `thungan`, `khachhang`), thử chủ đề **EVN Chính thức** / **Cosmic kính mờ** và khóa tạm sau 5 lần nhập sai mật khẩu.
 3. Trong tab **Nghiệp vụ ProMax**, kiểm tra tạo hợp đồng đa mục đích (100%), đồng bộ AMR, phúc tra chỉ số bất thường `±30%`, phát hành HĐĐT NĐ 123 (thử giả lập CQT timeout -> Retry) và quét/phê duyệt lệnh cắt điện.

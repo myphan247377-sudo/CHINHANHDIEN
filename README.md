@@ -1,4 +1,4 @@
-# Electricity bill ProMax (`DienChiNhanh`) – Hệ thống Quản lý & Tính tiền điện Chi nhánh (`v5.0.6`)
+# Electricity bill ProMax (`DienChiNhanh`) – Hệ thống Quản lý & Tính tiền điện Chi nhánh (`v5.0.7`)
 
 Ứng dụng quản lý và tính tiền điện tại chi nhánh điện lực, xây dựng trên nền tảng **C# / .NET 10 LTS**, **ASP.NET Core Web API + SignalR**, **EF Core 10 (Microsoft SQL Server)**, **React 19 + TypeScript + Tailwind CSS v4** nhúng trong **WPF + Microsoft Edge WebView2** và bộ kiểm thử **xUnit**.
 
@@ -6,17 +6,17 @@
 
 ---
 
-## 1. Tổng hợp năng lực & hiện trạng đang chạy (`v5.0.6`)
+## 1. Tổng hợp năng lực & hiện trạng đang chạy (`v5.0.7`)
 
-Hệ thống đã hoàn tất đồng bộ Giai đoạn 5 (`v5.0.0`) theo báo cáo **`N1.docx`** và nâng cấp liên tiếp qua các bản **`v5.0.1` → `v5.0.6`**:
+Hệ thống đã hoàn tất đồng bộ Giai đoạn 5 (`v5.0.0`) theo báo cáo **`N1.docx`** và nâng cấp liên tiếp qua các bản **`v5.0.1` → `v5.0.7`**:
 
-| Hạng mục | Hiện trạng đang chạy trong mã nguồn (`v5.0.6`) |
+| Hạng mục | Hiện trạng đang chạy trong mã nguồn (`v5.0.7`) |
 |---|---|
 | **CSDL SQL Server** | **21 thực thể chuẩn 3NF** (`Substations`, `ReadingRoutes`, `TariffGroups`, `Customers`, `ElectricityContracts`, `ContractPurposes`, `Meters`, `MeterReplacements`, `BillingPeriods`, `MeterReadings`, `InspectionTickets`, `TariffVersions`, `TariffTiers`, `Invoices`, `InvoiceLines`, `Payments`, `CutoffOrders`, `NotificationLogs`, `CustomerRequests`, `AppUsers`, `AuditLogs`), ràng buộc toàn vẹn (`UX_HoaDon_Goc`, `UX_HoaDon_Reading_Goc`, `UX_ThanhToan_Ref`, `CK_HoaDon_TongTien`, `IX_HoaDon_CongNo`) + Stored Procedure `sp_PhatHienBatThuongChiSo` |
 | **Biểu giá & Thuế** | **QĐ `2892/QĐ-BCT`** (Sinh hoạt **5 bậc** + Sản xuất/Kinh doanh theo cấp điện áp & khung giờ + HCSN giá phẳng), **QĐ `1279/QĐ-BCT`** (6 bậc cũ phục vụ tách kỳ), **QĐ `963/QĐ-BCT`** (3 khung giờ BT/TĐ/CĐ), **VAT `8%`** (cấu hình động theo phiên bản) |
 | **Nghiệp vụ tính tiền** | Hàm thuần `TariffCalculator` (`decimal` 128-bit, `MidpointRounding.AwayFromZero`) đáp ứng đủ **5 tình huống đặc biệt**: quay vòng $10^k$ + `HSN`, thay công tơ giữa kỳ (`CarryoverKwh`), đa hộ dùng chung $N_{\text{hộ}}$, Pro-rata & tách kỳ đổi giá, đa mục đích (tổng `= 100%`), truy thu/thoái hoàn |
 | **Phân quyền RBAC & Cô lập** | **6 vai trò** (`E1`–`E6`: `Customer`, `MeterReader`, `BillingClerk`, `Cashier`, `BranchDirector`, `Admin`), khóa tạm 15 phút sau 5 lần sai (`HTTP 423`), JWT + Refresh Token, tài khoản `Customer` gắn 1-1 với hộ đang cấp điện & cô lập dữ liệu cá nhân (`onlyCustomerId`), chỉ `Admin` mới xem/sửa cấu hình SQL Server |
-| **Luồng & Tích hợp (`v5.0.6`)** | API chuẩn `/api/...` & `/api/v1/...`, SignalR `/hubs/branch`, `RowVersion` (`HTTP 409`), OCR ảnh công tơ (`MeterOcrService`), cảnh báo `±30%` + Phúc tra chặn tính tiền, HĐĐT NĐ 123 + XML + `MaCQT` (`CHO_CAP_MA` + Retry), Cổng khách hàng `/portal`, **VietQR động TPBank (`10007032005`)** + **tự động xác thực giao dịch qua SePay API polling / Webhook** + hủy cắt điện & tái lập tức thì, **Auto-update 1-Click** từ `myphan247377-sudo/CHINHANHDIEN` (đã loại bỏ chức năng Trợ lý AI Insights từ `v5.0.5`) |
+| **Luồng & Tích hợp (`v5.0.7`)** | API chuẩn `/api/...` & `/api/v1/...`, SignalR `/hubs/branch`, `RowVersion` (`HTTP 409`), OCR ảnh công tơ (`MeterOcrService`), cảnh báo `±30%` + Phúc tra chặn tính tiền, HĐĐT NĐ 123 + XML + `MaCQT` (`CHO_CAP_MA` + Retry), Cổng khách hàng `/portal`, **VietQR động TPBank (`10007032005`)** + **tự động xác thực giao dịch qua SePay API polling / Webhook** + hủy cắt điện & tái lập tức thì, **Auto-update 1-Click** từ `myphan247377-sudo/CHINHANHDIEN` (đã loại bỏ chức năng Trợ lý AI Insights từ `v5.0.5`) |
 | **Kiểm thử xUnit** | **`81/81` tests** xanh trên SQL Server thật (bao gồm bộ `20 Test Cases` `TC01`–`TC20`, 5 ví dụ kiểm chứng `VD1`–`VD5`, kiểm thử RBAC, RowVersion, xóa cascade, SePay & OCR) |
 
 ---
@@ -25,9 +25,9 @@ Hệ thống đã hoàn tất đồng bộ Giai đoạn 5 (`v5.0.0`) theo báo c
 
 - `src/DienChiNhanh.Core`: 21 thực thể nghiệp vụ 3NF, `PasswordHasher`, `HmacHelper`, `TariffCalculator`, `VietnameseNumberWords`, `PeriodHelper`, `CurrencyFormatter`. Độc lập hoàn toàn với EF Core, ASP.NET Core và WPF.
 - `src/DienChiNhanh.Data`: `AppDbContext`, `DynamicAppDbContextFactory`, `DatabaseConfig` (zero-config mặc định sẵn sàng), `SePayConfig`, 4 EF Core Migrations + `sp_PhatHienBatThuongChiSo`, `DatabaseInitializer` (seed `1279/QĐ-BCT`, `2892/QĐ-BCT`, 6 tài khoản `E1`–`E6` và bộ hồ sơ mẫu `PE01001289`..`PE01001296`), `RowVersionHelper`, `UpdateVersionHelper`, `GeminiApiHelper` và **17 service nghiệp vụ** (`AuditService`, `AuthService`, `ContractService`, `CustomerMeterService`, `CustomerPortalService`, `DashboardService`, `DebtCutoffService`, `EInvoiceService`, `InspectionService`, `InvoiceService`, `MeterOcrService`, `PaymentService`, `ReadingService`, `ReportService`, `SePayVerificationService`, `TariffService`, `VietQrPaymentService`).
-- `src/DienChiNhanh.Api`: Máy chủ **ASP.NET Core Web API (`net10.0`, `v5.0.6`)** – JWT Bearer + Refresh Token, RBAC 6 vai trò, lockout `423`, SignalR (`/hubs/branch`), `HTTP 409` qua `RowVersion`, OCR công tơ (`/api/ai/ocr-meter`), trọn bộ `/api/v1/...` (hợp đồng, AMR, phúc tra, HĐĐT/CQT, VietQR Webhook, SePay polling/webhook/settings, cắt/đóng điện, báo cáo VAT & tuổi nợ) và cổng web `/portal`.
+- `src/DienChiNhanh.Api`: Máy chủ **ASP.NET Core Web API (`net10.0`, `v5.0.7`)** – JWT Bearer + Refresh Token, RBAC 6 vai trò, lockout `423`, SignalR (`/hubs/branch`), `HTTP 409` qua `RowVersion`, OCR công tơ (`/api/ai/ocr-meter`), trọn bộ `/api/v1/...` (hợp đồng, AMR, phúc tra, HĐĐT/CQT, VietQR Webhook, SePay polling/webhook/settings, cắt/đóng điện, báo cáo VAT & tuổi nợ) và cổng web `/portal`.
 - `src/DienChiNhanh.WebUI`: Giao diện **React 19 + TypeScript + Tailwind CSS v4**, đóng gói đơn tệp `index.html` nhúng vào `.exe`, chạy song song `DirectSql` / `ApiServer + SignalR`, gồm 8 màn hình chính (`DashboardView`, `CustomersView`, `ReadingsView`, `TariffsView`, `InvoicesView`, `Stage5OperationsView`, `ReportsView`, `AdminView` có tab cấu hình SePay) cùng bộ theme tùy chỉnh và thanh toán VietQR + SePay.
-- `src/DienChiNhanh.Desktop`: Ứng dụng **WPF + WebView2 (`net10.0-windows`, `v5.0.6`)**, tích hợp cấu hình SQL Server (Admin-only), tự động cập nhật 1-click kèm `SHA256SUMS.txt` và xem trước bản in A4 chuẩn NĐ 123 (`InvoicePrintPreviewWindow`).
+- `src/DienChiNhanh.Desktop`: Ứng dụng **WPF + WebView2 (`net10.0-windows`, `v5.0.7`)**, tích hợp cấu hình SQL Server (Admin-only), tự động cập nhật 1-click kèm `SHA256SUMS.txt` và xem trước bản in A4 chuẩn NĐ 123 (`InvoicePrintPreviewWindow`).
 - `tests/DienChiNhanh.Tests`: 81 bài kiểm thử xUnit chạy trên **Microsoft SQL Server** thật (`SqlServerTestScope`).
 
 ---
@@ -38,13 +38,13 @@ Hệ thống đã hoàn tất đồng bộ Giai đoạn 5 (`v5.0.0`) theo báo c
 - [docs/phan-tich.md](docs/phan-tich.md): Đặc tả phân tích (13 bước nghiệp vụ, 10 tác nhân, RBAC 6 vai trò, 18 FR, 8 NFR, 8 đặc tả UC trọng tâm, bảng giá QĐ 2892/1279/963 & 5 ví dụ kiểm chứng).
 - [docs/thiet-ke.md](docs/thiet-ke.md): Kiến trúc `.NET 10`, ERD 21 thực thể 3NF, Sequence Diagram `UC14` & `UC04`, 18 API `/api/v1`, thuật toán & UI/UX chuẩn EVN.
 - [docs/demo.md](docs/demo.md): Kịch bản demo bảo vệ, dàn ý 10 slide và bảng phân công chính thức 06 thành viên Nhóm 1.
-- [docs/nghiem-thu.md](docs/nghiem-thu.md): Kết quả nghiệm thu `v5.0.6` trên SQL Server thật và ma trận truy vết `FR-01`–`FR-18` + `TC01`–`TC20`.
+- [docs/nghiem-thu.md](docs/nghiem-thu.md): Kết quả nghiệm thu `v5.0.7` trên SQL Server thật và ma trận truy vết `FR-01`–`FR-18` + `TC01`–`TC20`.
 - [docs/phat-hanh.md](docs/phat-hanh.md): Hướng dẫn đóng gói phát hành, GitHub Releases CI/CD, OCR công tơ & cấu hình SePay.
-- [TIEN-DO.md](TIEN-DO.md): Nhật ký tiến độ triển khai thực tế qua từng mốc/giai đoạn từ `M0` đến `v5.0.6`.
+- [TIEN-DO.md](TIEN-DO.md): Nhật ký tiến độ triển khai thực tế qua từng mốc/giai đoạn từ `M0` đến `v5.0.7`.
 
 ---
 
-## 4. Lệnh chạy, kiểm thử và đóng gói (`v5.0.6`)
+## 4. Lệnh chạy, kiểm thử và đóng gói (`v5.0.7`)
 
 ```powershell
 # Khôi phục, build và chạy bộ kiểm thử (81 tests trên SQL Server thật)
@@ -67,7 +67,7 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1
 
 ---
 
-## 5. Bộ ví dụ kiểm chứng chuẩn theo `N1.docx` (Đã seed & kiểm chứng ở `v5.0.6`)
+## 5. Bộ ví dụ kiểm chứng chuẩn theo `N1.docx` (Đã seed & kiểm chứng ở `v5.0.7`)
 
 Hệ thống khởi tạo sẵn dữ liệu biểu giá **QĐ `1279/QĐ-BCT`**, **QĐ `2892/QĐ-BCT`** (VAT `8%`) và bộ hồ sơ mẫu `PE01001289`, `PE01001290`, `PE01001295`, `PE01001296` khớp tuyệt đối 5 ví dụ kiểm chứng:
 

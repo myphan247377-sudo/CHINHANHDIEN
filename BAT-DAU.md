@@ -10,10 +10,10 @@
   ```
 - Mở đúng thư mục gốc `DienChiNhanh` (nơi chứa `AGENTS.md`, `DienChiNhanh.sln` và `.agents/`) trong Antigravity IDE.
 
-## 2. Trạng thái hiện tại (`v5.0.6`) & Mẫu prompt làm việc
-*(Lộ trình `GĐ5.1` → `GĐ5.6` đã hoàn thành ở `v5.0.0`, và dự án đã được nâng cấp tiếp lên **`v5.0.6`** với SePay tự động xác thực thanh toán. Khi cần rà soát hoặc tiếp tục phát triển, sử dụng mẫu prompt dưới đây.)*
+## 2. Trạng thái hiện tại (`v5.0.7`) & Mẫu prompt làm việc
+*(Lộ trình `GĐ5.1` → `GĐ5.6` đã hoàn thành ở `v5.0.0`, và dự án đã được nâng cấp tiếp lên **`v5.0.7`** với SePay tự động xác thực thanh toán và tài liệu đồng bộ đầy đủ. Khi cần rà soát hoặc tiếp tục phát triển, sử dụng mẫu prompt dưới đây.)*
 
-> Đọc `AGENTS.md`, `README.md`, `TIEN-DO.md` và 4 skill trong `.agents/skills/`. Kiểm tra trạng thái hiện tại của workspace (`git status`, `dotnet test DienChiNhanh.sln -c Release`) ở phiên bản `v5.0.6`, sau đó thực hiện yêu cầu tiếp theo trong khi bảo toàn kiến trúc `.NET 10`, CSDL 21 thực thể 3NF, biểu giá QĐ `2892/QĐ-BCT` (`8%` VAT), OCR công tơ, VietQR + SePay, SignalR và Auto-update. Cuối phiên cập nhật kết quả chạy thật vào `TIEN-DO.md`.
+> Đọc `AGENTS.md`, `README.md`, `TIEN-DO.md` và 4 skill trong `.agents/skills/`. Kiểm tra trạng thái hiện tại của workspace (`git status`, `dotnet test DienChiNhanh.sln -c Release`) ở phiên bản `v5.0.7`, sau đó thực hiện yêu cầu tiếp theo trong khi bảo toàn kiến trúc `.NET 10`, CSDL 21 thực thể 3NF, biểu giá QĐ `2892/QĐ-BCT` (`8%` VAT), OCR công tơ, VietQR + SePay, SignalR và Auto-update. Cuối phiên cập nhật kết quả chạy thật vào `TIEN-DO.md`.
 
 ## 3. Mẫu prompt tiếp tục ở phiên làm việc mới
 > Đọc `TIEN-DO.md`, `AGENTS.md` và `PROMPT-TRIEN-KHAI.md`, kiểm tra trạng thái thật của workspace (`git status`, `dotnet test`) rồi hoàn thành pha `GĐ5.x` đang dở.
