@@ -383,7 +383,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   >
                     {hasUpdate && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
                     <DownloadCloud className="w-3 h-3" />
-                    {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.8'}`}
+                    {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.9'}`}
                   </button>
                 </div>
                 <p className="text-[11px] font-mono text-[var(--text-muted)] truncate" title={serverLabel}>
@@ -417,7 +417,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   {hasUpdate && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
                   <DownloadCloud className="w-3 h-3" />
-                  {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.8'}`}
+                  {hasUpdate ? `Có v${updateInfo?.latestVersion}` : `v${appInfo?.version ?? '5.0.9'}`}
                 </button>
               </div>
             )}

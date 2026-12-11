@@ -15,6 +15,7 @@ import {
   Eye,
   EyeOff,
   Copy,
+  FileText,
 } from 'lucide-react';
 import { BridgeError, invoke } from '../lib/bridge';
 import { formatNumber, formatPeriod } from '../lib/format';
@@ -29,6 +30,7 @@ import {
 } from '../lib/types';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ReplaceMeterModal } from '../components/ReplaceMeterModal';
+import { ContractExportModal } from '../components/ContractExportModal';
 
 interface CustomersViewProps {
   userRole: UserRole;
@@ -58,6 +60,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
   const [customerCode, setCustomerCode] = useState('');
   const [fullName, setFullName] = useState('');
   const [address, setAddress] = useState('');
+  const [cccdMst, setCccdMst] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [householdCountInput, setHouseholdCountInput] = useState('1');
   const [customerType, setCustomerType] = useState<CustomerType>('Household');
   const [meterSerialNumber, setMeterSerialNumber] = useState('');
   const [startMonth, setStartMonth] = useState(11);
@@ -79,6 +85,11 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
   const [confirmToggleOpen, setConfirmToggleOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [replaceModalOpen, setReplaceModalOpen] = useState(false);
+  const [contractModalTarget, setContractModalTarget] = useState<{
+    customerId: number;
+    contractId?: number | null;
+    isNewlyRegistered: boolean;
+  } | null>(null);
 
   const selectedItem = items.find((i) => i.meterId === selectedMeterId) ?? null;
 
@@ -125,6 +136,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
       setCustomerCode(item.customerCode);
       setFullName(item.fullName);
       setAddress(item.address);
+      setCccdMst(item.cccdMst ?? '');
+      setPhone(item.phone ?? '');
+      setEmail(item.email ?? '');
+      setHouseholdCountInput(String(item.householdCount ?? 1));
       setCustomerType(item.customerType ?? 'Household');
       setMeterSerialNumber(item.meterSerialNumber);
       setStartMonth(item.startMonth);
@@ -154,6 +169,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
     setCustomerCode('');
     setFullName('');
     setAddress('');
+    setCccdMst('');
+    setPhone('');
+    setEmail('');
+    setHouseholdCountInput('1');
     setCustomerType('Household');
     setMeterSerialNumber('');
     setStartMonth(11);
@@ -226,6 +245,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
       return;
     }
 
+    const parsedHouseholds = Number(householdCountInput.trim() || '1');
+    if (!Number.isInteger(parsedHouseholds) || parsedHouseholds < 1) {
+      setFormError("Trường 'Số hộ dùng chung' phải là số nguyên >= 1.");
+      return;
+    }
+
     const isCreating = !editingCustomerId;
     const trimmedAccountUsername = accountUsername.trim().toLowerCase();
     const hasAnyAccountInput = trimmedAccountUsername.length > 0 || accountPassword.length > 0;
@@ -263,16 +288,27 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
         accountUsername: shouldValidateAccount ? trimmedAccountUsername : null,
         accountPassword: shouldValidateAccount ? accountPassword : null,
         requireCustomerAccount: isCreating,
+        cccdMst,
+        phone,
+        email,
+        householdCount: parsedHouseholds,
       });
 
       onToast({
         kind: 'success',
         message:
           shouldValidateAccount && saved.linkedUsername
-            ? `Đã lưu hộ ${saved.customerCode} – ${saved.fullName} và tạo tài khoản khách hàng '${saved.linkedUsername}'.`
+            ? `Đã lưu hộ ${saved.customerCode} – ${saved.fullName}, lập HĐ ${saved.contractNumber ?? ''} và tạo tài khoản '${saved.linkedUsername}'.`
             : `Đã lưu hộ ${saved.customerCode} – ${saved.fullName} (Công tơ ${saved.meterSerialNumber}).`,
       });
       await loadList(saved.meterId);
+      if (isCreating) {
+        setContractModalTarget({
+          customerId: saved.customerId,
+          contractId: saved.contractId ?? null,
+          isNewlyRegistered: true,
+        });
+      }
     } catch (err) {
       const msg =
         err instanceof BridgeError
@@ -591,9 +627,25 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
                   : 'Nhập đầy đủ thông tin hộ tiêu thụ điện mới'}
               </p>
             </div>
-            {canEdit && selectedItem && (
-              <div className="flex items-center gap-1.5">
-                {isSelectedActive && (
+            {selectedItem && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    setContractModalTarget({
+                      customerId: selectedItem.customerId,
+                      contractId: selectedItem.contractId ?? null,
+                      isNewlyRegistered: false,
+                    })
+                  }
+                  title="Xem và xuất Hợp đồng mua bán điện (DOC/PDF/Điện tử)"
+                  className="h-7 px-2.5 rounded-md text-[11.5px] font-medium flex items-center gap-1 bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:opacity-85 transition-opacity cursor-pointer"
+                >
+                  <FileText className="w-3 h-3" />
+                  Hợp đồng
+                </button>
+                {canEdit && isSelectedActive && (
                   <button
                     type="button"
                     disabled={saving}
@@ -604,29 +656,33 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
                     Đổi công tơ
                   </button>
                 )}
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => setConfirmToggleOpen(true)}
-                  className={`h-7 px-2.5 rounded-md text-[11.5px] font-medium flex items-center gap-1 border transition-colors cursor-pointer ${
-                    isSelectedActive
-                      ? 'bg-[var(--danger-soft)] text-[var(--danger-text)] border-transparent hover:opacity-85'
-                      : 'bg-[var(--success-soft)] text-[var(--success-text)] border-transparent hover:opacity-85'
-                  }`}
-                >
-                  <Power className="w-3 h-3" />
-                  {isSelectedActive ? 'Ngừng' : 'Kích hoạt'}
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => setConfirmDeleteOpen(true)}
-                  title="Xóa vĩnh viễn khách hàng và toàn bộ dữ liệu liên quan"
-                  className="h-7 px-2.5 rounded-md text-[11.5px] font-medium flex items-center gap-1 bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger)]/30 hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  Xóa
-                </button>
+                {canEdit && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => setConfirmToggleOpen(true)}
+                      className={`h-7 px-2.5 rounded-md text-[11.5px] font-medium flex items-center gap-1 border transition-colors cursor-pointer ${
+                        isSelectedActive
+                          ? 'bg-[var(--danger-soft)] text-[var(--danger-text)] border-transparent hover:opacity-85'
+                          : 'bg-[var(--success-soft)] text-[var(--success-text)] border-transparent hover:opacity-85'
+                      }`}
+                    >
+                      <Power className="w-3 h-3" />
+                      {isSelectedActive ? 'Ngừng' : 'Kích hoạt'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => setConfirmDeleteOpen(true)}
+                      title="Xóa vĩnh viễn khách hàng và toàn bộ dữ liệu liên quan"
+                      className="h-7 px-2.5 rounded-md text-[11.5px] font-medium flex items-center gap-1 bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger)]/30 hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Xóa
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -717,6 +773,66 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
                 placeholder="Số nhà, đường, phường/xã..."
                 className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] text-[var(--text-primary)] outline-none disabled:opacity-60"
               />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                  CCCD / Mã số thuế
+                </label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={cccdMst}
+                  onChange={(e) => setCccdMst(e.target.value)}
+                  placeholder="VD: 001095012345"
+                  className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] font-mono text-[var(--text-primary)] outline-none disabled:opacity-60"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                  Số điện thoại
+                </label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="VD: 0912345678"
+                  className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] font-mono text-[var(--text-primary)] outline-none disabled:opacity-60"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2">
+                <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                  Email nhận hợp đồng &amp; HĐĐT
+                </label>
+                <input
+                  type="email"
+                  disabled={!canEdit}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="VD: khachhang@example.com"
+                  className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] text-[var(--text-primary)] outline-none disabled:opacity-60"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
+                  Số hộ dùng chung
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  disabled={!canEdit}
+                  value={householdCountInput}
+                  onChange={(e) => setHouseholdCountInput(e.target.value)}
+                  className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] focus:border-[var(--accent)] text-[13px] font-mono tabular-nums text-[var(--text-primary)] outline-none disabled:opacity-60"
+                />
+              </div>
             </div>
 
             <div className="pt-2 border-t border-[var(--border)]">
@@ -1049,6 +1165,15 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ userRole, onToast 
         target={selectedItem}
         onClose={() => setReplaceModalOpen(false)}
         onSuccess={(rep) => void loadList(rep.newMeterId)}
+        onToast={onToast}
+      />
+
+      <ContractExportModal
+        open={contractModalTarget !== null}
+        customerId={contractModalTarget?.customerId ?? null}
+        contractId={contractModalTarget?.contractId ?? null}
+        isNewlyRegistered={contractModalTarget?.isNewlyRegistered ?? false}
+        onClose={() => setContractModalTarget(null)}
         onToast={onToast}
       />
     </div>

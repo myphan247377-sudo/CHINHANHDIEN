@@ -28,6 +28,7 @@ public sealed class CustomerMeterService
         var query = db.Meters
             .AsNoTracking()
             .Include(m => m.Customer)
+            .Include(m => m.Contract)
             .Include(m => m.Readings)
             .AsQueryable();
 
@@ -64,22 +65,53 @@ public sealed class CustomerMeterService
                 .GroupBy(u => u.CustomerId)
                 .ToDictionary(g => g.Key, g => g.First().Username);
 
-        return meters.Select(m => new CustomerMeterDto(
-            CustomerId: m.CustomerId,
-            CustomerCode: m.Customer.Code,
-            FullName: m.Customer.FullName,
-            Address: m.Customer.Address,
-            CustomerIsActive: m.Customer.IsActive,
-            MeterId: m.Id,
-            MeterSerialNumber: m.SerialNumber,
-            StartYear: m.StartYear,
-            StartMonth: m.StartMonth,
-            InitialIndex: m.InitialIndex,
-            MeterIsActive: m.IsActive,
-            HasReadingHistory: m.Readings.Count > 0,
-            CustomerType: m.Customer.CustomerType,
-            CustomerRowVersion: RowVersionHelper.Encode(m.Customer.RowVersion),
-            LinkedUsername: linkedUsers.TryGetValue(m.CustomerId, out var linkedUsername) ? linkedUsername : null))
+        var contractsByCustomer = customerIds.Count == 0
+            ? new Dictionary<int, (int Id, string ContractNumber, int HouseholdCount)>()
+            : (await db.ElectricityContracts
+                .AsNoTracking()
+                .Where(c => customerIds.Contains(c.CustomerId))
+                .OrderByDescending(c => c.Status == ContractStatus.Active)
+                .ThenByDescending(c => c.Id)
+                .Select(c => new { c.CustomerId, c.Id, c.ContractNumber, c.HouseholdCount })
+                .ToListAsync(cancellationToken))
+                .GroupBy(c => c.CustomerId)
+                .ToDictionary(g => g.Key, g => (g.First().Id, g.First().ContractNumber, g.First().HouseholdCount));
+
+        return meters.Select(m =>
+        {
+            var contractId = m.ContractId;
+            var contractNumber = m.Contract?.ContractNumber;
+            var householdCount = m.Contract?.HouseholdCount ?? 1;
+            if (!contractId.HasValue && contractsByCustomer.TryGetValue(m.CustomerId, out var fallbackContract))
+            {
+                contractId = fallbackContract.Id;
+                contractNumber = fallbackContract.ContractNumber;
+                householdCount = fallbackContract.HouseholdCount;
+            }
+
+            return new CustomerMeterDto(
+                CustomerId: m.CustomerId,
+                CustomerCode: m.Customer.Code,
+                FullName: m.Customer.FullName,
+                Address: m.Customer.Address,
+                CustomerIsActive: m.Customer.IsActive,
+                MeterId: m.Id,
+                MeterSerialNumber: m.SerialNumber,
+                StartYear: m.StartYear,
+                StartMonth: m.StartMonth,
+                InitialIndex: m.InitialIndex,
+                MeterIsActive: m.IsActive,
+                HasReadingHistory: m.Readings.Count > 0,
+                CustomerType: m.Customer.CustomerType,
+                CustomerRowVersion: RowVersionHelper.Encode(m.Customer.RowVersion),
+                LinkedUsername: linkedUsers.TryGetValue(m.CustomerId, out var linkedUsername) ? linkedUsername : null,
+                CccdMst: m.Customer.CccdMst,
+                Phone: m.Customer.Phone,
+                Email: m.Customer.Email,
+                ContractId: contractId,
+                ContractNumber: contractNumber,
+                HouseholdCount: householdCount);
+        })
             .ToList();
     }
 
@@ -118,6 +150,17 @@ public sealed class CustomerMeterService
         {
             throw new DomainValidationException("Chỉ số ban đầu không được âm.", "InitialIndex");
         }
+
+        var effectiveHouseholdCount = request.HouseholdCount ?? 1;
+        if (effectiveHouseholdCount < 1)
+        {
+            throw new DomainValidationException("Số hộ dùng chung phải >= 1.", "HouseholdCount");
+        }
+
+        var cccdMst = (request.CccdMst ?? string.Empty).Trim();
+        var phone = (request.Phone ?? string.Empty).Trim();
+        var email = (request.Email ?? string.Empty).Trim();
+        var requestedContractNumber = (request.ContractNumber ?? string.Empty).Trim().ToUpperInvariant();
 
         var isCreatingCustomer = !(request.CustomerId.HasValue && request.MeterId.HasValue);
         var accountUsername = (request.AccountUsername ?? string.Empty).Trim().ToLowerInvariant();
@@ -182,6 +225,7 @@ public sealed class CustomerMeterService
 
         Customer customer;
         Meter meter;
+        ElectricityContract? savedContract = null;
         var hasHistory = false;
         string? savedLinkedUsername = null;
 
@@ -206,6 +250,7 @@ public sealed class CustomerMeterService
 
                 meter = await db.Meters
                     .Include(m => m.Readings)
+                    .Include(m => m.Contract)
                     .FirstOrDefaultAsync(m => m.Id == request.MeterId!.Value && m.CustomerId == customer.Id, cancellationToken)
                     ?? throw new DomainValidationException("Không tìm thấy công tơ cần cập nhật.");
 
@@ -224,12 +269,37 @@ public sealed class CustomerMeterService
                 customer.FullName = fullName;
                 customer.Address = address;
                 customer.CustomerType = request.CustomerType;
+                if (request.CccdMst is not null)
+                {
+                    customer.CccdMst = cccdMst;
+                }
+                if (request.Phone is not null)
+                {
+                    customer.Phone = phone;
+                }
+                if (request.Email is not null)
+                {
+                    customer.Email = email;
+                }
                 db.Entry(customer).Property(x => x.FullName).IsModified = true;
 
                 meter.SerialNumber = serial;
                 meter.StartYear = request.StartYear;
                 meter.StartMonth = request.StartMonth;
                 meter.InitialIndex = request.InitialIndex;
+
+                savedContract = meter.Contract ?? await db.ElectricityContracts
+                    .OrderByDescending(c => c.Status == ContractStatus.Active)
+                    .ThenByDescending(c => c.Id)
+                    .FirstOrDefaultAsync(c => c.CustomerId == customer.Id, cancellationToken);
+                if (savedContract is not null)
+                {
+                    savedContract.ServiceAddress = address;
+                    if (request.HouseholdCount.HasValue)
+                    {
+                        savedContract.HouseholdCount = request.HouseholdCount.Value;
+                    }
+                }
 
                 var existingCustomerUser = await db.AppUsers
                     .FirstOrDefaultAsync(u => u.Role == UserRole.Customer && u.CustomerId == customer.Id, cancellationToken);
@@ -270,13 +340,85 @@ public sealed class CustomerMeterService
                     FullName = fullName,
                     Address = address,
                     CustomerType = request.CustomerType,
+                    CccdMst = cccdMst,
+                    Phone = phone,
+                    Email = email,
+                    CustomerCategory = request.CustomerType == CustomerType.Business
+                        ? CustomerCategory.HouseholdBusiness
+                        : CustomerCategory.Individual,
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
                 };
 
+                string contractNo;
+                if (!string.IsNullOrWhiteSpace(requestedContractNumber))
+                {
+                    var duplicateContractNo = await db.ElectricityContracts.AnyAsync(
+                        c => c.ContractNumber.ToLower() == requestedContractNumber.ToLower(),
+                        cancellationToken);
+                    if (duplicateContractNo)
+                    {
+                        throw new DomainValidationException($"Số hợp đồng '{requestedContractNumber}' đã tồn tại.", "ContractNumber");
+                    }
+                    contractNo = requestedContractNumber;
+                }
+                else
+                {
+                    var baseContractNo = $"{DateTime.Now:yyyy}/HD-{code}";
+                    contractNo = baseContractNo;
+                    var suffix = 2;
+                    while (await db.ElectricityContracts.AnyAsync(
+                               c => c.ContractNumber.ToLower() == contractNo.ToLower(),
+                               cancellationToken))
+                    {
+                        contractNo = $"{baseContractNo}-{suffix++}";
+                    }
+                }
+
+                var defaultRouteId = await db.ReadingRoutes
+                    .AsNoTracking()
+                    .Where(r => r.IsActive)
+                    .OrderBy(r => r.Id)
+                    .Select(r => (int?)r.Id)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                var preferredGroupCode = request.CustomerType == CustomerType.Business ? "KD_KHAC" : "SH";
+                var tariffGroupId = await db.TariffGroups
+                    .AsNoTracking()
+                    .Where(g => g.Code == preferredGroupCode)
+                    .Select(g => (int?)g.Id)
+                    .FirstOrDefaultAsync(cancellationToken)
+                    ?? await db.TariffGroups
+                        .AsNoTracking()
+                        .OrderBy(g => g.Id)
+                        .Select(g => (int?)g.Id)
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                savedContract = new ElectricityContract
+                {
+                    Customer = customer,
+                    ContractNumber = contractNo,
+                    ReadingRouteId = defaultRouteId,
+                    HouseholdCount = effectiveHouseholdCount,
+                    VoltageLevel = VoltageLevel.Low,
+                    Status = ContractStatus.Active,
+                    SignedDate = DateOnly.FromDateTime(DateTime.Now),
+                    ServiceAddress = address
+                };
+
+                if (tariffGroupId.HasValue)
+                {
+                    savedContract.Purposes.Add(new ContractPurpose
+                    {
+                        TariffGroupId = tariffGroupId.Value,
+                        Percentage = 100m
+                    });
+                }
+
                 meter = new Meter
                 {
                     Customer = customer,
+                    Contract = savedContract,
                     SerialNumber = serial,
                     StartYear = request.StartYear,
                     StartMonth = request.StartMonth,
@@ -285,6 +427,7 @@ public sealed class CustomerMeterService
                 };
 
                 db.Customers.Add(customer);
+                db.ElectricityContracts.Add(savedContract);
                 db.Meters.Add(meter);
 
                 if (shouldCreateAccount)
@@ -343,7 +486,13 @@ public sealed class CustomerMeterService
             HasReadingHistory: hasHistory,
             CustomerType: customer.CustomerType,
             CustomerRowVersion: RowVersionHelper.Encode(customer.RowVersion),
-            LinkedUsername: savedLinkedUsername);
+            LinkedUsername: savedLinkedUsername,
+            CccdMst: customer.CccdMst,
+            Phone: customer.Phone,
+            Email: customer.Email,
+            ContractId: savedContract?.Id,
+            ContractNumber: savedContract?.ContractNumber,
+            HouseholdCount: savedContract?.HouseholdCount ?? effectiveHouseholdCount);
     }
 
     public async Task SetActiveAsync(

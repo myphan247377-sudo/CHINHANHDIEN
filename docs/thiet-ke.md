@@ -1,6 +1,6 @@
-# Thiết kế Kiến trúc, CSDL 21 Thực thể 3NF & Giao diện – Electricity bill ProMax (`DienChiNhanh v5.0.8`)
+# Thiết kế Kiến trúc, CSDL 21 Thực thể 3NF & Giao diện – Electricity bill ProMax (`DienChiNhanh v5.0.9`)
 
-Tài liệu thiết kế này đồng bộ kiến trúc của workspace `DienChiNhanh` (`.NET 10 LTS`, EF Core 10 Microsoft SQL Server, ASP.NET Core Web API, SignalR, React 19 + TypeScript + Tailwind CSS v4, WPF + WebView2) với thiết kế **21 thực thể 3NF, hệ thống RESTful API `/api/v1`, thuật toán tính tiền điện, xác thực SePay và giao diện chuẩn báo cáo `N1.docx` (`v5.0.8`)**.
+Tài liệu thiết kế này đồng bộ kiến trúc của workspace `DienChiNhanh` (`.NET 10 LTS`, EF Core 10 Microsoft SQL Server, ASP.NET Core Web API, SignalR, React 19 + TypeScript + Tailwind CSS v4, WPF + WebView2) với thiết kế **21 thực thể 3NF, hệ thống RESTful API `/api/v1`, thuật toán tính tiền điện, xác thực SePay, xuất Hợp đồng DOCX/PDF/Điện tử và giao diện chuẩn báo cáo `N1.docx` (`v5.0.9`)**.
 
 ---
 
@@ -293,7 +293,7 @@ sequenceDiagram
 ## 6. Thiết kế Giao diện UI/UX & Mẫu Hóa đơn điện tử
 
 - **Bảng màu nhận diện EVN:** Xanh dương đậm `#0B3D91` (chủ đạo), Vàng cam năng lượng `#D97706` (cảnh báo phúc tra), Xanh ngọc `#0F766E` (hợp lệ/đã thu), Đỏ `#B91C1C` (quá hạn/cắt điện). Giữ tùy chọn chuyển đổi theme sẵn có cho người dùng Desktop.
-- **Bố cục các màn hình chính (8 mục RBAC trong WebUI `v5.0.8`):**
+- **Bố cục các màn hình chính (8 mục RBAC trong WebUI `v5.0.9`):**
   - `00. Tổng quan`: 4 thẻ KPI (Tổng KH, Sản lượng kỳ, Doanh thu, Tỷ lệ thu), biểu đồ cột nhiều kỳ, bảng cảnh báo ưu tiên (`±30%`, quá hạn `>15` ngày, đổi công tơ, mất tín hiệu AMR).
   - `01. Khách hàng & công tơ`: Hồ sơ `PE0100xxxx`, CCCD/MST, TBA/Tuyến, $N_{\text{hộ}}$, bảng tỷ lệ đa mục đích `100%`, tạo đồng bộ tài khoản `Customer` gắn 1-1 (riêng `Admin` có thể xem/sao chép/đổi mật khẩu ngay trên hồ sơ khách hàng), đổi công tơ giữa kỳ, cảnh báo hạn kiểm định & xóa cascade an toàn.
   - `02. Ghi điện theo kỳ`: Chọn tuyến/kỳ, nhập chỉ số tổng hoặc `BT/CĐ/TĐ`, đồng bộ AMR, **Quét ảnh OCR**, nhập CSV, danh sách cảnh báo `±30%` & Phiếu phúc tra bắt buộc duyệt trước khi tính tiền.

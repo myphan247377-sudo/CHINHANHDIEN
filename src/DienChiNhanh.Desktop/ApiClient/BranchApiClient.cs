@@ -353,6 +353,12 @@ public sealed class BranchApiClient : IDisposable, IAsyncDisposable
     public Task<CustomerRequestDto> ResolvePortalRequestAsync(int requestId, string responseNote) =>
         SendJsonAsync<CustomerRequestDto>(HttpMethod.Post, $"/api/v1/portal/requests/{requestId}/resolve", new { responseNote });
 
+    public Task<ContractDocumentBundleDto> GetContractDocumentAsync(int customerId, int? contractId = null)
+    {
+        var query = contractId.HasValue ? $"?contractId={contractId.Value}" : string.Empty;
+        return SendJsonAsync<ContractDocumentBundleDto>(HttpMethod.Get, $"/api/v1/contracts/{customerId}/document{query}");
+    }
+
     private async Task<string> SendTextAsync(
         HttpMethod method,
         string relativeUrl,

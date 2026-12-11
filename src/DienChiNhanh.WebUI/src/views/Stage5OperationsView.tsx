@@ -39,6 +39,7 @@ import {
   WebhookProcessResult,
 } from '../lib/types';
 import { PeriodPicker } from '../components/PeriodPicker';
+import { ContractExportModal } from '../components/ContractExportModal';
 
 interface Stage5OperationsViewProps {
   userRole: UserRole;
@@ -65,6 +66,11 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
   const [voltageLevel, setVoltageLevel] = useState<VoltageLevel>('Low');
   const [serviceAddress, setServiceAddress] = useState('');
   const [purposes, setPurposes] = useState<{ tariffGroupId: number; percentage: number }[]>([]);
+  const [contractExportTarget, setContractExportTarget] = useState<{
+    customerId: number;
+    contractId?: number | null;
+    isNewlyRegistered: boolean;
+  } | null>(null);
 
   // AMR & Anomalies state
   const [anomalies, setAnomalies] = useState<AnomalyReadingDto[]>([]);
@@ -190,6 +196,11 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
       });
       onToast({ kind: 'success', message: `Đã lưu hợp đồng ${saved.contractNumber} (${saved.householdCount} hộ).` });
       await loadContractsData();
+      setContractExportTarget({
+        customerId: saved.customerId,
+        contractId: saved.id,
+        isNewlyRegistered: true,
+      });
     } catch (err) {
       onToast({ kind: 'error', title: 'Không thể lưu hợp đồng', message: err instanceof Error ? err.message : String(err) });
     }
@@ -441,6 +452,7 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
                     <th className="py-2 px-2.5">Khách hàng</th>
                     <th className="py-2 px-2.5">Số hộ / Cấp áp</th>
                     <th className="py-2 px-2.5">Mục đích sử dụng (%)</th>
+                    <th className="py-2 px-2.5 text-right">Xuất HĐ</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]">
@@ -456,6 +468,21 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
                       </td>
                       <td className="py-2 px-2.5">
                         {c.purposes.map((p) => `${p.tariffGroupCode} ${p.percentage}%`).join(' + ')}
+                      </td>
+                      <td className="py-2 px-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setContractExportTarget({
+                              customerId: c.customerId,
+                              contractId: c.id,
+                              isNewlyRegistered: false,
+                            })
+                          }
+                          className="h-6.5 px-2 rounded-md text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent-text)] hover:opacity-85 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <FileText className="w-3 h-3" /> DOC / PDF / ĐT
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -1027,6 +1054,15 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
           </div>
         </div>
       )}
+
+      <ContractExportModal
+        open={contractExportTarget !== null}
+        customerId={contractExportTarget?.customerId ?? null}
+        contractId={contractExportTarget?.contractId ?? null}
+        isNewlyRegistered={contractExportTarget?.isNewlyRegistered ?? false}
+        onClose={() => setContractExportTarget(null)}
+        onToast={onToast}
+      />
     </div>
   );
 };

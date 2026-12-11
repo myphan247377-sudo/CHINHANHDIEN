@@ -1,9 +1,11 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DienChiNhanh.Api;
 using DienChiNhanh.Api.Hubs;
 using DienChiNhanh.Api.Security;
 using DienChiNhanh.Core.Billing;
+using DienChiNhanh.Core.Contracts;
 using DienChiNhanh.Core.Entities;
 using DienChiNhanh.Core.Security;
 using DienChiNhanh.Data;
@@ -189,7 +191,7 @@ api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFacto
     return Results.Ok(new
     {
         ok = true,
-        version = "5.0.8",
+        version = "5.0.9",
         server = settings.Server,
         database = settings.Database,
         dbConnected,
@@ -847,6 +849,108 @@ v1.MapPost("/contracts", [Authorize(Policy = "BusinessOrDirector")] async (
     await auditService.LogWithDiffAsync(actor.Username, actor.FullName, actor.RoleLabel, "Contract.Save", "ElectricityContract", saved.ContractNumber, summary, JsonSerializer.Serialize(req), JsonSerializer.Serialize(saved));
     await notifier.NotifyChangedAsync("contracts", summary, actor.Username);
     return Results.Ok(saved);
+});
+
+static int? ResolveCustomerIsolationId(HttpContext ctx, int requestedCustomerId, out IResult? forbiddenResult)
+{
+    forbiddenResult = null;
+    if (!ctx.User.IsInRole(nameof(UserRole.Customer)))
+    {
+        return null;
+    }
+
+    var ownCustomerId = JwtTokenService.ExtractCustomerId(ctx.User);
+    if (!ownCustomerId.HasValue || ownCustomerId.Value != requestedCustomerId)
+    {
+        forbiddenResult = Results.Json(
+            new { error = "Tài khoản khách hàng chỉ được xem và tải hợp đồng thuộc hộ mua điện của mình." },
+            statusCode: StatusCodes.Status403Forbidden);
+    }
+
+    return ownCustomerId;
+}
+
+static string BuildSafeContractFileStem(ContractDocumentData doc)
+{
+    var raw = $"HopDong-{doc.ContractNumber}-{doc.CustomerCode}";
+    var invalid = Path.GetInvalidFileNameChars();
+    var cleaned = new string(raw.Select(ch => invalid.Contains(ch) || ch == '/' || ch == '\\' ? '-' : ch).ToArray());
+    return cleaned;
+}
+
+v1.MapGet("/contracts/{customerId:int}/document", [Authorize] async (
+    int customerId,
+    int? contractId,
+    HttpContext ctx,
+    ContractService contractService) =>
+{
+    var onlyCustomerId = ResolveCustomerIsolationId(ctx, customerId, out var forbidden);
+    if (forbidden is not null) return forbidden;
+
+    var bundle = await contractService.GetContractDocumentAsync(customerId, contractId, onlyCustomerId);
+    return Results.Ok(bundle);
+});
+
+v1.MapGet("/contracts/{customerId:int}/docx", [Authorize] async (
+    int customerId,
+    int? contractId,
+    HttpContext ctx,
+    ContractService contractService) =>
+{
+    var onlyCustomerId = ResolveCustomerIsolationId(ctx, customerId, out var forbidden);
+    if (forbidden is not null) return forbidden;
+
+    var bundle = await contractService.GetContractDocumentAsync(customerId, contractId, onlyCustomerId);
+    var bytes = ContractDocumentGenerator.GenerateDocxBytes(bundle.Document);
+    var fileName = $"{BuildSafeContractFileStem(bundle.Document)}.docx";
+    return Results.File(
+        bytes,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        fileName);
+});
+
+v1.MapGet("/contracts/{customerId:int}/doc", [Authorize] async (
+    int customerId,
+    int? contractId,
+    HttpContext ctx,
+    ContractService contractService) =>
+{
+    var onlyCustomerId = ResolveCustomerIsolationId(ctx, customerId, out var forbidden);
+    if (forbidden is not null) return forbidden;
+
+    var bundle = await contractService.GetContractDocumentAsync(customerId, contractId, onlyCustomerId);
+    var docHtml = ContractDocumentGenerator.GenerateWordDocHtml(bundle.Document);
+    var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetBytes(docHtml);
+    var fileName = $"{BuildSafeContractFileStem(bundle.Document)}.doc";
+    return Results.File(bytes, "application/msword", fileName);
+});
+
+v1.MapGet("/contracts/{customerId:int}/electronic-html", [Authorize] async (
+    int customerId,
+    int? contractId,
+    HttpContext ctx,
+    ContractService contractService) =>
+{
+    var onlyCustomerId = ResolveCustomerIsolationId(ctx, customerId, out var forbidden);
+    if (forbidden is not null) return forbidden;
+
+    var bundle = await contractService.GetContractDocumentAsync(customerId, contractId, onlyCustomerId);
+    return Results.Content(bundle.ElectronicHtml, "text/html; charset=utf-8");
+});
+
+v1.MapGet("/contracts/{customerId:int}/electronic-xml", [Authorize] async (
+    int customerId,
+    int? contractId,
+    HttpContext ctx,
+    ContractService contractService) =>
+{
+    var onlyCustomerId = ResolveCustomerIsolationId(ctx, customerId, out var forbidden);
+    if (forbidden is not null) return forbidden;
+
+    var bundle = await contractService.GetContractDocumentAsync(customerId, contractId, onlyCustomerId);
+    var bytes = Encoding.UTF8.GetBytes(bundle.ElectronicXml);
+    var fileName = $"{BuildSafeContractFileStem(bundle.Document)}-DienTu.xml";
+    return Results.File(bytes, "application/xml; charset=utf-8", fileName);
 });
 
 v1.MapGet("/meters/expiring", [Authorize(Policy = "InternalStaff")] (

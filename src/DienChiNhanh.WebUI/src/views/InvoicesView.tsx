@@ -44,6 +44,7 @@ import {
 } from '../lib/types';
 import { PeriodPicker } from '../components/PeriodPicker';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { ContractExportModal } from '../components/ContractExportModal';
 
 interface InvoicesViewProps {
   userRole: UserRole;
@@ -117,6 +118,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [sePayStatus, setSePayStatus] = useState<SePayVerifyResultDto | null>(null);
   const [sePayChecking, setSePayChecking] = useState(false);
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
+  const [myContractOpen, setMyContractOpen] = useState(false);
   const sePayBusyRef = useRef(false);
 
   const selectedItem = useMemo(
@@ -441,6 +443,16 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {userRole === 'Customer' && currentUser?.customerId && (
+            <button
+              type="button"
+              onClick={() => setMyContractOpen(true)}
+              className="h-8 px-3 rounded-lg text-[12.5px] font-semibold flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Hợp đồng của tôi
+            </button>
+          )}
           <PeriodPicker
             year={year}
             month={month}
@@ -1186,6 +1198,15 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {userRole === 'Customer' && currentUser?.customerId && (
+        <ContractExportModal
+          open={myContractOpen}
+          customerId={currentUser.customerId}
+          onClose={() => setMyContractOpen(false)}
+          onToast={onToast}
+        />
       )}
     </div>
   );

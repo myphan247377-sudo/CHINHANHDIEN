@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using DienChiNhanh.Core.Contracts;
 using DienChiNhanh.Core.Entities;
 
 namespace DienChiNhanh.Data.Models;
@@ -404,3 +405,8 @@ public sealed record VatAndDebtAgingReportDto(
     long TotalCollectedVnd,
     long TotalRemainingVnd,
     IReadOnlyList<DebtAgingBucketDto> AgingBuckets);
+
+public sealed record ContractDocumentBundleDto(
+    ContractDocumentData Document,
+    string ElectronicHtml,
+    string ElectronicXml);

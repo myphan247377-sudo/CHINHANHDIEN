@@ -18,7 +18,13 @@ public sealed record CustomerMeterDto(
     bool HasReadingHistory,
     CustomerType CustomerType = CustomerType.Household,
     string? CustomerRowVersion = null,
-    string? LinkedUsername = null);
+    string? LinkedUsername = null,
+    string CccdMst = "",
+    string Phone = "",
+    string Email = "",
+    int? ContractId = null,
+    string? ContractNumber = null,
+    int HouseholdCount = 1);
 
 public sealed record SaveCustomerMeterRequest(
     int? CustomerId,
@@ -34,7 +40,12 @@ public sealed record SaveCustomerMeterRequest(
     string? CustomerRowVersion = null,
     string? AccountUsername = null,
     string? AccountPassword = null,
-    bool RequireCustomerAccount = false);
+    bool RequireCustomerAccount = false,
+    string? CccdMst = null,
+    string? Phone = null,
+    string? Email = null,
+    int? HouseholdCount = null,
+    string? ContractNumber = null);
 
 public sealed record TariffVersionDto(
     int Id,

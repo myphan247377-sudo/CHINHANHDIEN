@@ -110,6 +110,12 @@ export interface CustomerMeterDto {
   customerType: CustomerType;
   customerRowVersion?: string | null;
   linkedUsername?: string | null;
+  cccdMst?: string;
+  phone?: string;
+  email?: string;
+  contractId?: number | null;
+  contractNumber?: string | null;
+  householdCount?: number;
 }
 
 export interface SaveCustomerMeterRequest {
@@ -127,6 +133,11 @@ export interface SaveCustomerMeterRequest {
   accountUsername?: string | null;
   accountPassword?: string | null;
   requireCustomerAccount?: boolean;
+  cccdMst?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  householdCount?: number | null;
+  contractNumber?: string | null;
 }
 
 export type ReadingStatus = 'Draft' | 'Issued';
@@ -806,4 +817,63 @@ export interface CustomerRequestDto {
   responseNote: string;
   createdAt: string;
   resolvedAt?: string | null;
+}
+
+export interface ContractPurposeItem {
+  code: string;
+  name: string;
+  percentage: number;
+}
+
+export interface ContractDocumentData {
+  contractId?: number | null;
+  contractNumber: string;
+  signedDate: string;
+  statusLabel: string;
+  customerId: number;
+  customerCode: string;
+  customerFullName: string;
+  cccdMst: string;
+  phone: string;
+  email: string;
+  serviceAddress: string;
+  customerType: CustomerType;
+  householdCount: number;
+  voltageLevel: VoltageLevel;
+  meterSerialNumber: string;
+  startYear: number;
+  startMonth: number;
+  initialIndex: number;
+  dialDigits: number;
+  multiplier: number;
+  sealCode: string;
+  readingRouteCode?: string | null;
+  readingRouteName?: string | null;
+  substationName?: string | null;
+  linkedUsername?: string | null;
+  purposes: ContractPurposeItem[];
+  electronicContractCode: string;
+  digitalSignatureHash: string;
+  signedAtUtc: string;
+  providerName: string;
+  providerRepresentative: string;
+  providerTaxCode: string;
+  providerAddress: string;
+  bankAccountInfo: string;
+  hotline: string;
+}
+
+export interface ContractDocumentBundleDto {
+  document: ContractDocumentData;
+  electronicHtml: string;
+  electronicXml: string;
+}
+
+export interface ContractExportResultDto {
+  saved?: boolean;
+  cancelled?: boolean;
+  fallbackPreviewOpened?: boolean;
+  filePath?: string | null;
+  format?: string;
+  message?: string;
 }

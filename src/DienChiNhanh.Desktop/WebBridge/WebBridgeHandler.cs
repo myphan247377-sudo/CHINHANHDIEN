@@ -6,12 +6,14 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
 using DienChiNhanh.Core.Billing;
+using DienChiNhanh.Core.Contracts;
 using DienChiNhanh.Core.Entities;
 using DienChiNhanh.Core.Security;
 using DienChiNhanh.Data;
 using DienChiNhanh.Data.Models;
 using DienChiNhanh.Data.Services;
 using DienChiNhanh.Desktop.ApiClient;
+using DienChiNhanh.Desktop.Printing;
 using DienChiNhanh.Desktop.Services;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
@@ -1164,6 +1166,216 @@ public sealed class WebBridgeHandler
                 return saved;
             }
 
+            case "contracts.getDocument":
+            {
+                var actor = RequireAuthenticated();
+                var customerId = GetInt(p, "customerId");
+                var contractId = GetNullableInt(p, "contractId");
+                return await LoadContractDocumentBundleAsync(actor, customerId, contractId);
+            }
+
+            case "contracts.exportDocx":
+            {
+                var actor = RequireAuthenticated();
+                var customerId = GetInt(p, "customerId");
+                var contractId = GetNullableInt(p, "contractId");
+                var preferredFormat = (GetString(p, "format") ?? "docx").Trim().ToLowerInvariant();
+                var bundle = await LoadContractDocumentBundleAsync(actor, customerId, contractId);
+                var stem = BuildSafeContractFileStem(bundle.Document);
+                var isLegacyDoc = preferredFormat == "doc";
+
+                string? savedPath = null;
+                RunOnUiThread(() =>
+                {
+                    var dialog = new SaveFileDialog
+                    {
+                        Title = "Xuất Hợp đồng mua bán điện (Word)",
+                        Filter = isLegacyDoc
+                            ? "Tệp Word tương thích (*.doc)|*.doc|Tệp Word (*.docx)|*.docx"
+                            : "Tệp Word (*.docx)|*.docx|Tệp Word tương thích (*.doc)|*.doc",
+                        FileName = isLegacyDoc ? $"{stem}.doc" : $"{stem}.docx",
+                        DefaultExt = isLegacyDoc ? ".doc" : ".docx",
+                        AddExtension = true
+                    };
+                    if (dialog.ShowDialog(_window) == true)
+                    {
+                        savedPath = dialog.FileName;
+                    }
+                });
+
+                if (string.IsNullOrEmpty(savedPath))
+                {
+                    return new { saved = false, cancelled = true };
+                }
+
+                var actualExt = Path.GetExtension(savedPath).TrimStart('.').ToLowerInvariant();
+                if (actualExt == "doc")
+                {
+                    var docHtml = ContractDocumentGenerator.GenerateWordDocHtml(bundle.Document);
+                    File.WriteAllText(savedPath, docHtml, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+                }
+                else
+                {
+                    actualExt = "docx";
+                    var docxBytes = ContractDocumentGenerator.GenerateDocxBytes(bundle.Document);
+                    File.WriteAllBytes(savedPath, docxBytes);
+                }
+
+                await LogActorAsync(
+                    actor,
+                    "Contract.ExportWord",
+                    "ElectricityContract",
+                    bundle.Document.ContractNumber,
+                    $"Xuất hợp đồng {bundle.Document.ContractNumber} (KH {bundle.Document.CustomerCode}) ra tệp .{actualExt}.");
+
+                return new { saved = true, filePath = savedPath, format = actualExt };
+            }
+
+            case "contracts.exportPdf":
+            {
+                var actor = RequireAuthenticated();
+                var customerId = GetInt(p, "customerId");
+                var contractId = GetNullableInt(p, "contractId");
+                var bundle = await LoadContractDocumentBundleAsync(actor, customerId, contractId);
+                var stem = BuildSafeContractFileStem(bundle.Document);
+
+                string? savedPath = null;
+                RunOnUiThread(() =>
+                {
+                    var dialog = new SaveFileDialog
+                    {
+                        Title = "Xuất Hợp đồng mua bán điện (PDF)",
+                        Filter = "Tệp PDF (*.pdf)|*.pdf",
+                        FileName = $"{stem}.pdf",
+                        DefaultExt = ".pdf",
+                        AddExtension = true
+                    };
+                    if (dialog.ShowDialog(_window) == true)
+                    {
+                        savedPath = dialog.FileName;
+                    }
+                });
+
+                if (string.IsNullOrEmpty(savedPath))
+                {
+                    return new { saved = false, cancelled = true };
+                }
+
+                try
+                {
+                    if (_webView?.Environment is null)
+                    {
+                        throw new InvalidOperationException("Môi trường WebView2 chưa sẵn sàng để xuất PDF trực tiếp.");
+                    }
+
+                    await RunOnUiThreadAsync(() =>
+                        ContractPdfExporter.ExportHtmlToPdfAsync(_webView.Environment, bundle.ElectronicHtml, savedPath));
+
+                    await LogActorAsync(
+                        actor,
+                        "Contract.ExportPdf",
+                        "ElectricityContract",
+                        bundle.Document.ContractNumber,
+                        $"Xuất hợp đồng {bundle.Document.ContractNumber} (KH {bundle.Document.CustomerCode}) ra tệp PDF.");
+
+                    return new { saved = true, filePath = savedPath, format = "pdf" };
+                }
+                catch (Exception ex)
+                {
+                    RunOnUiThread(() => _dialogService.ShowContractPrintPreview(bundle.Document));
+                    return new
+                    {
+                        saved = false,
+                        fallbackPreviewOpened = true,
+                        format = "pdf",
+                        message = $"Không thể xuất PDF tự động ({ex.Message}). Đã mở cửa sổ xem trước để lưu PDF qua Microsoft Print to PDF."
+                    };
+                }
+            }
+
+            case "contracts.exportElectronic":
+            {
+                var actor = RequireAuthenticated();
+                var customerId = GetInt(p, "customerId");
+                var contractId = GetNullableInt(p, "contractId");
+                var format = (GetString(p, "format") ?? "html").Trim().ToLowerInvariant();
+                if (format != "xml") format = "html";
+
+                var bundle = await LoadContractDocumentBundleAsync(actor, customerId, contractId);
+                var stem = BuildSafeContractFileStem(bundle.Document);
+
+                string? savedPath = null;
+                RunOnUiThread(() =>
+                {
+                    var dialog = new SaveFileDialog
+                    {
+                        Title = format == "xml"
+                            ? "Xuất Hợp đồng điện tử (XML)"
+                            : "Xuất Hợp đồng điện tử (HTML bản thể hiện)",
+                        Filter = format == "xml"
+                            ? "Hợp đồng điện tử XML (*.xml)|*.xml"
+                            : "Hợp đồng điện tử HTML (*.html)|*.html",
+                        FileName = format == "xml" ? $"{stem}-DienTu.xml" : $"{stem}-DienTu.html",
+                        DefaultExt = format == "xml" ? ".xml" : ".html",
+                        AddExtension = true
+                    };
+                    if (dialog.ShowDialog(_window) == true)
+                    {
+                        savedPath = dialog.FileName;
+                    }
+                });
+
+                if (string.IsNullOrEmpty(savedPath))
+                {
+                    return new { saved = false, cancelled = true };
+                }
+
+                var content = format == "xml" ? bundle.ElectronicXml : bundle.ElectronicHtml;
+                File.WriteAllText(savedPath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+                await LogActorAsync(
+                    actor,
+                    "Contract.ExportElectronic",
+                    "ElectricityContract",
+                    bundle.Document.ElectronicContractCode,
+                    $"Xuất hợp đồng điện tử {bundle.Document.ElectronicContractCode} ({bundle.Document.ContractNumber}) định dạng .{format}.");
+
+                return new { saved = true, filePath = savedPath, format };
+            }
+
+            case "contracts.printNative":
+            {
+                var actor = RequireAuthenticated();
+                var customerId = GetInt(p, "customerId");
+                var contractId = GetNullableInt(p, "contractId");
+                var bundle = await LoadContractDocumentBundleAsync(actor, customerId, contractId);
+                RunOnUiThread(() => _dialogService.ShowContractPrintPreview(bundle.Document));
+                return new { ok = true };
+            }
+
+            case "contracts.openExportedFile":
+            {
+                RequireAuthenticated();
+                var filePath = (GetString(p, "filePath") ?? string.Empty).Trim();
+                if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+                {
+                    throw new DomainValidationException("Không tìm thấy tệp hợp đồng đã xuất.");
+                }
+
+                var ext = Path.GetExtension(filePath).ToLowerInvariant();
+                if (ext is not (".docx" or ".doc" or ".pdf" or ".html" or ".xml"))
+                {
+                    throw new DomainValidationException("Định dạng tệp không được phép mở từ ứng dụng.");
+                }
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = filePath,
+                    UseShellExecute = true
+                });
+                return new { ok = true };
+            }
+
             case "meters.expiring":
             {
                 RequireRoles(UserRole.Admin, UserRole.MeterReader, UserRole.BillingClerk, UserRole.Cashier, UserRole.BranchDirector);
@@ -1712,7 +1924,7 @@ public sealed class WebBridgeHandler
     private object BuildAppInfo()
     {
         var version = Assembly.GetExecutingAssembly().GetName().Version;
-        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.8";
+        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.9";
         var current = _dbFactory.CurrentSettings;
         var isAdmin = _currentUser?.Role == UserRole.Admin;
 
@@ -1788,6 +2000,34 @@ public sealed class WebBridgeHandler
             ApiBaseUrl: apiBaseUrl);
     }
 
+    private async Task<ContractDocumentBundleDto> LoadContractDocumentBundleAsync(
+        UserDto actor,
+        int customerId,
+        int? contractId)
+    {
+        int? onlyCustomerId = null;
+        if (actor.Role == UserRole.Customer)
+        {
+            onlyCustomerId = actor.CustomerId
+                ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
+            if (onlyCustomerId.Value != customerId)
+            {
+                throw new DomainValidationException("Bạn chỉ được xem hợp đồng thuộc hộ mua điện của mình.", "CustomerId");
+            }
+        }
+
+        return IsApiMode
+            ? await _apiClient.GetContractDocumentAsync(customerId, contractId)
+            : await _contractService.GetContractDocumentAsync(customerId, contractId, onlyCustomerId);
+    }
+
+    private static string BuildSafeContractFileStem(ContractDocumentData doc)
+    {
+        var raw = $"HopDong-{doc.ContractNumber}-{doc.CustomerCode}";
+        var invalid = Path.GetInvalidFileNameChars();
+        return new string(raw.Select(ch => invalid.Contains(ch) || ch == '/' || ch == '\\' ? '-' : ch).ToArray());
+    }
+
     private void RunOnUiThread(Action action)
     {
         if (_window is null || _window.Dispatcher.CheckAccess())
@@ -1798,6 +2038,16 @@ public sealed class WebBridgeHandler
         {
             _window.Dispatcher.Invoke(action);
         }
+    }
+
+    private Task RunOnUiThreadAsync(Func<Task> action)
+    {
+        if (_window is null || _window.Dispatcher.CheckAccess())
+        {
+            return action();
+        }
+
+        return _window.Dispatcher.InvokeAsync(action).Task.Unwrap();
     }
 
     private Task SendSuccessAsync(string? id, object? data)

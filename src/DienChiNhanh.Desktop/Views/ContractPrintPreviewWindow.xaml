@@ -1,0 +1,34 @@
+<Window x:Class="DienChiNhanh.Desktop.Views.ContractPrintPreviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Xem trước bản in A4 – Hợp đồng mua bán điện"
+        Width="860"
+        Height="740"
+        WindowStartupLocation="CenterOwner"
+        Background="#E2E8F0">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="#0F172A" Padding="14,10">
+            <DockPanel>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                    <Button Content="In hợp đồng / Lưu PDF (PrintDialog)"
+                            Click="OnPrintClick"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Margin="0,0,10,0"/>
+                    <Button Content="Đóng"
+                            Click="OnCloseClick"
+                            Style="{StaticResource SecondaryButtonStyle}"/>
+                </StackPanel>
+                <TextBlock Text="Xem trước Hợp đồng mua bán điện khổ A4 (Chọn Microsoft Print to PDF nếu cần lưu PDF)"
+                           Foreground="White"
+                           FontSize="13.5"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+
+        <FlowDocumentScrollViewer x:Name="DocumentViewer"
+                                  Margin="16"
+                                  HorizontalAlignment="Center"
+                                  VerticalScrollBarVisibility="Auto"/>
+    </DockPanel>
+</Window>

@@ -1,4 +1,5 @@
 using DienChiNhanh.Core.Billing;
+using DienChiNhanh.Core.Contracts;
 using DienChiNhanh.Core.Entities;
 using DienChiNhanh.Data.Models;
 using Microsoft.EntityFrameworkCore;
@@ -254,6 +255,134 @@ public sealed class ContractService
             CalibrationDueDate: m.CalibrationDueDate!.Value,
             DaysRemaining: m.CalibrationDueDate.Value.DayNumber - today.DayNumber))
             .ToList();
+    }
+
+    public async Task<ContractDocumentBundleDto> GetContractDocumentAsync(
+        int customerId,
+        int? contractId = null,
+        int? onlyCustomerId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (onlyCustomerId.HasValue && onlyCustomerId.Value != customerId)
+        {
+            throw new DomainValidationException(
+                "Bạn chỉ được xem hợp đồng thuộc hộ mua điện của mình.",
+                "CustomerId");
+        }
+
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var customer = await db.Customers
+            .AsNoTracking()
+            .Include(c => c.Meters)
+            .Include(c => c.Contracts)
+                .ThenInclude(ct => ct.ReadingRoute)
+                    .ThenInclude(r => r!.Substation)
+            .Include(c => c.Contracts)
+                .ThenInclude(ct => ct.Purposes)
+                    .ThenInclude(p => p.TariffGroup)
+            .Include(c => c.Contracts)
+                .ThenInclude(ct => ct.Meters)
+            .FirstOrDefaultAsync(c => c.Id == customerId, cancellationToken)
+            ?? throw new DomainValidationException("Không tìm thấy hồ sơ khách hàng để xuất hợp đồng.", "CustomerId");
+
+        ElectricityContract? contract = null;
+        if (contractId.HasValue)
+        {
+            contract = customer.Contracts.FirstOrDefault(c => c.Id == contractId.Value)
+                ?? throw new DomainValidationException("Không tìm thấy hợp đồng được yêu cầu cho khách hàng này.", "ContractId");
+        }
+        else
+        {
+            contract = customer.Contracts
+                .OrderByDescending(c => c.Status == ContractStatus.Active)
+                .ThenByDescending(c => c.SignedDate)
+                .ThenByDescending(c => c.Id)
+                .FirstOrDefault();
+        }
+
+        var meter = contract?.Meters
+                .OrderByDescending(m => m.IsActive)
+                .ThenByDescending(m => m.Id)
+                .FirstOrDefault()
+            ?? customer.Meters
+                .OrderByDescending(m => m.IsActive)
+                .ThenByDescending(m => m.Id)
+                .FirstOrDefault();
+
+        var linkedUsername = await db.AppUsers
+            .AsNoTracking()
+            .Where(u => u.Role == UserRole.Customer && u.CustomerId == customer.Id)
+            .Select(u => u.Username)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var startYear = meter?.StartYear ?? customer.CreatedAt.Year;
+        var startMonth = meter?.StartMonth ?? customer.CreatedAt.Month;
+        var contractNumber = contract?.ContractNumber ?? $"{startYear}/HD-{customer.Code}";
+        var signedDate = contract?.SignedDate ?? DateOnly.FromDateTime(customer.CreatedAt.ToLocalTime());
+        var meterSerial = meter?.SerialNumber ?? "CHUA-GAN-CT";
+        var statusLabel = contract?.Status switch
+        {
+            ContractStatus.SuspendedForDebt => "Tạm ngừng cấp điện",
+            ContractStatus.Terminated => "Đã thanh lý",
+            _ => customer.IsActive ? "Đang cấp điện" : "Ngừng hoạt động"
+        };
+
+        var purposes = contract is { Purposes.Count: > 0 }
+            ? contract.Purposes
+                .OrderByDescending(p => p.Percentage)
+                .Select(p => new ContractPurposeItem(p.TariffGroup.Code, p.TariffGroup.Name, p.Percentage))
+                .ToList()
+            : customer.CustomerType == CustomerType.Business
+                ? new List<ContractPurposeItem> { new("KD_KHAC", "Kinh doanh dịch vụ khác", 100m) }
+                : new List<ContractPurposeItem> { new("SH", "Sinh hoạt bậc thang", 100m) };
+
+        var (electronicCode, signatureHash) = ContractDocumentData.ComputeElectronicSignature(
+            contractNumber,
+            customer.Code,
+            customer.FullName,
+            meterSerial,
+            signedDate);
+
+        var signedAtUtc = contract is not null
+            ? new DateTime(signedDate.Year, signedDate.Month, signedDate.Day, 8, 30, 0, DateTimeKind.Utc)
+            : DateTime.SpecifyKind(customer.CreatedAt, DateTimeKind.Utc);
+
+        var docData = new ContractDocumentData(
+            ContractId: contract?.Id,
+            ContractNumber: contractNumber,
+            SignedDate: signedDate,
+            StatusLabel: statusLabel,
+            CustomerId: customer.Id,
+            CustomerCode: customer.Code,
+            CustomerFullName: customer.FullName,
+            CccdMst: customer.CccdMst,
+            Phone: customer.Phone,
+            Email: customer.Email,
+            ServiceAddress: string.IsNullOrWhiteSpace(contract?.ServiceAddress) ? customer.Address : contract.ServiceAddress,
+            CustomerType: customer.CustomerType,
+            HouseholdCount: contract?.HouseholdCount ?? 1,
+            VoltageLevel: contract?.VoltageLevel ?? VoltageLevel.Low,
+            MeterSerialNumber: meterSerial,
+            StartYear: startYear,
+            StartMonth: startMonth,
+            InitialIndex: meter?.InitialIndex ?? 0,
+            DialDigits: meter?.DialDigits ?? 5,
+            Multiplier: meter?.Multiplier ?? 1.0m,
+            SealCode: meter?.SealCode ?? string.Empty,
+            ReadingRouteCode: contract?.ReadingRoute?.Code,
+            ReadingRouteName: contract?.ReadingRoute?.Name,
+            SubstationName: contract?.ReadingRoute?.Substation?.Name,
+            LinkedUsername: linkedUsername,
+            Purposes: purposes,
+            ElectronicContractCode: electronicCode,
+            DigitalSignatureHash: signatureHash,
+            SignedAtUtc: signedAtUtc);
+
+        return new ContractDocumentBundleDto(
+            Document: docData,
+            ElectronicHtml: ContractDocumentGenerator.GenerateElectronicHtml(docData),
+            ElectronicXml: ContractDocumentGenerator.GenerateElectronicXml(docData));
     }
 
     private static ContractDto MapDto(ElectricityContract c) =>
