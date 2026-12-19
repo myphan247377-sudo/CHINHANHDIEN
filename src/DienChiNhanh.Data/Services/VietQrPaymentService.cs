@@ -11,7 +11,6 @@ namespace DienChiNhanh.Data.Services;
 /// </summary>
 public sealed class VietQrPaymentService
 {
-    public const string DefaultWebhookSecret = "DienChiNhanh-VietQR-HMAC-Secret-2026!";
     public const string BankId = "TPB";
     public const string BankBin = "970423";
     public const string BankName = "TPBank";
@@ -44,7 +43,7 @@ public sealed class VietQrPaymentService
                 "CustomerId");
         }
 
-        if (invoice.InvoiceStatus == InvoiceStatus.Draft || invoice.InvoiceStatus == InvoiceStatus.Adjusted)
+        if (invoice.InvoiceStatus is not (InvoiceStatus.Unpaid or InvoiceStatus.Overdue or InvoiceStatus.Paid))
         {
             throw new DomainValidationException(
                 $"Hóa đơn {invoice.InvoiceNumber} chưa phát hành chính thức hoặc đã điều chỉnh, không thể thanh toán.",
@@ -86,10 +85,10 @@ public sealed class VietQrPaymentService
         string? webhookSecret = null,
         CancellationToken cancellationToken = default)
     {
-        var secret = string.IsNullOrWhiteSpace(webhookSecret) ? DefaultWebhookSecret : webhookSecret;
+        var secret = webhookSecret?.Trim();
         var raw = $"{dto.BankReferenceCode}|{dto.InvoiceId}|{dto.AmountVnd}";
 
-        if (!HmacHelper.VerifySha256(raw, secret, signatureHeader))
+        if (string.IsNullOrWhiteSpace(secret) || !HmacHelper.VerifySha256(raw, secret, signatureHeader))
         {
             return new WebhookProcessResult(
                 StatusCode: 401,
@@ -108,7 +107,7 @@ public sealed class VietQrPaymentService
         }
 
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
 
         try
         {
@@ -150,7 +149,7 @@ public sealed class VietQrPaymentService
                     InvoiceId: invoice.Id);
             }
 
-            if (dto.AmountVnd != invoice.TotalVnd)
+            if (invoice.InvoiceStatus is not (InvoiceStatus.Unpaid or InvoiceStatus.Overdue) || dto.AmountVnd <= 0 || dto.AmountVnd != invoice.TotalVnd)
             {
                 await tx.RollbackAsync(cancellationToken);
                 return new WebhookProcessResult(
@@ -174,40 +173,7 @@ public sealed class VietQrPaymentService
 
             db.Payments.Add(payment);
             invoice.InvoiceStatus = InvoiceStatus.Paid;
-
-            // Hủy lệnh cắt chưa thực thi & tự sinh lệnh tái lập nếu đang tạm ngừng cấp điện
-            var openCutoffs = await db.CutoffOrders
-                .Where(o => o.InvoiceId == invoice.Id &&
-                            o.OrderType == CutoffOrderType.Cutoff &&
-                            (o.Status == CutoffOrderStatus.Proposed ||
-                             o.Status == CutoffOrderStatus.Approved ||
-                             o.Status == CutoffOrderStatus.Notified24h))
-                .ToListAsync(cancellationToken);
-
-            foreach (var o in openCutoffs)
-            {
-                o.Status = CutoffOrderStatus.CancelledPaid;
-                o.Note = $"{o.Note} | Tự động hủy do KH vừa thanh toán VietQR ({dto.BankReferenceCode}).".Trim(' ', '|');
-            }
-
-            var autoReconnect = false;
-            if (invoice.Contract is not null && invoice.Contract.Status == ContractStatus.SuspendedForDebt)
-            {
-                invoice.Contract.Status = ContractStatus.Active;
-                db.CutoffOrders.Add(new CutoffOrder
-                {
-                    InvoiceId = invoice.Id,
-                    ContractId = invoice.Contract.Id,
-                    OrderCode = $"TL-{DateTime.UtcNow:yyyyMMddHHmmss}-{invoice.Id}",
-                    OrderType = CutoffOrderType.Reconnect,
-                    Status = CutoffOrderStatus.Approved,
-                    ProposedBy = "system-webhook",
-                    ApprovedBy = "system-auto",
-                    ApprovedAt = DateTime.UtcNow,
-                    Note = "Tự động phát lệnh tái lập cấp điện (<= 24h) sau khi thanh toán đủ VietQR."
-                });
-                autoReconnect = true;
-            }
+            var autoReconnect = await DebtCutoffService.OnPaymentAsync(db, invoice, cancellationToken);
 
             db.NotificationLogs.Add(new NotificationLog
             {

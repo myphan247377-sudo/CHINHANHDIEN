@@ -162,6 +162,9 @@ public sealed class ContractService
                     .FirstOrDefaultAsync(c => c.Id == request.Id.Value, cancellationToken)
                     ?? throw new DomainValidationException("Không tìm thấy hợp đồng cần cập nhật.");
 
+                if (contract.CustomerId != customer.Id || (contract.Status != request.Status &&
+                    (contract.Status == ContractStatus.SuspendedForDebt || request.Status == ContractStatus.SuspendedForDebt)))
+                    throw new DomainValidationException("Không thể đổi chủ hoặc bỏ qua quy trình cắt và tái cấp điện.");
                 contract.ContractNumber = contractNumber;
                 contract.ReadingRouteId = request.ReadingRouteId;
                 contract.HouseholdCount = request.HouseholdCount;
@@ -205,6 +208,16 @@ public sealed class ContractService
                         Percentage = p.Percentage
                     }).ToList()
                 };
+                if (request.Status == ContractStatus.SuspendedForDebt)
+                    throw new DomainValidationException("Không thể tạo hợp đồng ở trạng thái ngừng cấp do nợ.");
+                if (request.Status == ContractStatus.Active)
+                {
+                    var meters = await db.Meters.Include(m => m.Contract)
+                        .Where(m => m.CustomerId == customer.Id && m.IsActive).ToListAsync(cancellationToken);
+                    if (meters.Count != 1 || meters[0].Contract?.Status == ContractStatus.SuspendedForDebt)
+                        throw new DomainValidationException("Cần đúng một công tơ hoạt động và không bị ngừng cấp điện.");
+                    meters[0].Contract = contract;
+                }
                 db.ElectricityContracts.Add(contract);
             }
 

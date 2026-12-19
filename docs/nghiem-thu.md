@@ -1,4 +1,13 @@
-# Biên bản Nghiệm thu & Truy vết Yêu cầu – Electricity bill ProMax (`DienChiNhanh v5.0.11`)
+# Biên bản Nghiệm thu & Truy vết Yêu cầu – Electricity bill ProMax (`DienChiNhanh v5.0.12`)
+
+## Bản v5.0.12 ngày 19/12/2026
+
+- `npm.cmd run build` chạy thành công với WebUI 5.0.12. Giao diện đã được đóng gói lại trong tài nguyên Desktop.
+- `dotnet build DienChiNhanh.sln -c Release` dùng bộ gói cục bộ với SDK 10.0.404, 0 lỗi và 0 cảnh báo. Bước này không kiểm tra lại cảnh báo NuGet qua mạng.
+- `dotnet test DienChiNhanh.sln -c Release --no-build` trên `.\SQLEXPRESS` đạt 126/126 ca trong 46 giây, không bỏ qua ca nào. Kết quả cục bộ lưu tại `N1/TestResults/v5.0.12.trx`.
+- Xem [hướng dẫn chuyển phiên bản](phat-hanh.md) để cấu hình SQL Server, đăng nhập cổng khách hàng và xác thực thanh toán. Chưa thử giao dịch thật hoặc thao tác giao diện WPF trên bản này.
+
+## Lịch sử nghiệm thu
 
 > **Nguyên tắc trung thực:** Tài liệu này ghi nhận kết quả kiểm thử tự động thực tế chạy tại phiên bản **`v5.0.11`** trên SQL Server `.\SQLEXPRESS` (`.NET 10.0.404`), cùng các hạng mục nâng cấp từ `v5.0.1` đến `v5.0.11` và checklist thao tác UI thủ công trên Windows ở Phần 3.
 
@@ -83,4 +92,20 @@
 3. Trong tab **Nghiệp vụ ProMax**, kiểm tra tạo hợp đồng đa mục đích (100%), đồng bộ AMR, phúc tra chỉ số bất thường `±30%`, phát hành HĐĐT NĐ 123 (thử giả lập CQT timeout -> Retry) và quét/phê duyệt lệnh cắt điện.
 4. Mở cửa sổ xem trước & in HĐĐT A4 (`1C26TĐL`, `Mã CQT`, số tiền bằng chữ, chữ ký số, VietQR TPBank) bằng `Microsoft Print to PDF`.
 5. Đăng nhập bằng tài khoản `khachhang` (gắn 1-1 với `PE01001289`), kiểm tra thanh toán **VietQR TPBank** kèm tự động kiểm tra giao dịch **SePay** (polling 5 giây / nút **Kiểm tra giao dịch ngay**) và cấu hình SePay trong tab `07 · Tài khoản & Nhật ký` (Admin).
-6. Truy cập `http://localhost:5088/portal`: tra cứu `PE01001289`, xem biểu đồ sản lượng, ước tính 5 bậc `2892/QĐ-BCT`, tải XML/bản thể hiện A4, giả lập thanh toán VietQR Webhook và gửi yêu cầu trực tuyến.
+6. Truy cập `http://localhost:5088/portal`: đăng nhập bằng tài khoản của hộ `PE01001289`, xem biểu đồ sản lượng, ước tính 5 bậc `2892/QĐ-BCT`, tải XML/bản thể hiện A4, tạo VietQR và kiểm tra giao dịch SePay và gửi yêu cầu trực tuyến.
+
+## Đợt kiểm thử bổ sung ngày 19/12/2026
+
+Mã nguồn và hai chương trình Windows giữ phiên bản 5.0.11. Bộ hồi quy trong solution có 96 ca gốc đã cập nhật theo quy tắc mới và 30 ca trong `BillingSafetyTests.cs`.
+
+| Hạng mục | Kết quả quan sát |
+|---|---|
+| `npm.cmd run build` trong WebUI | TypeScript và Vite đạt. Tệp giao diện nhúng 630,87 kB. |
+| `dotnet build DienChiNhanh.sln -c Release` với nguồn NuGet cục bộ, SDK 10.0.404 | Thành công. Lần build cuối 0 lỗi, 0 cảnh báo. Lần build trước dùng dữ liệu khôi phục cũ có cảnh báo NU1903 cho Microsoft.Bcl.Cryptography 10.0.2. Build ngoại tuyến không xác nhận cảnh báo đã được xử lý. |
+| `dotnet test DienChiNhanh.sln -c Release --no-build` trên `.\SQLEXPRESS` | 126 đạt, 0 thất bại, 0 bỏ qua. Kết quả tại `N1/TestResults/regression.trx`. |
+| Bộ độc lập `audit-2026-12-17/Audit.csproj` giữ nguyên | Lần chạy trong lúc sửa đạt 23/26. Ba ca cắt điện bị chặn ngay khi tạo đề xuất trên hóa đơn chưa quá hạn. Trong solution, dùng ngày đến hạn quá khứ, phê duyệt và thời điểm thông báo phù hợp để kiểm tra cả từ chối lẫn thực thi. |
+| `dotnet publish` riêng Desktop và API | Self-contained win-x64, cả hai đạt FileVersion 5.0.11.0. SHA-256 trong `artifacts/release` khớp tệp publish. Không phát hành tệp cấu hình Local. |
+| Chạy `artifacts/release/DienChiNhanh.Api.exe` trên loopback với CSDL tạm | Health báo kết nối SQL thành công. GET /portal trả 200. Đăng nhập tài khoản khách hàng, tra cứu đúng hộ và đăng xuất thành công. Sau khi dừng API còn 0 CSDL thử nghiệm. |
+| Kiểm tra trực quan và kết nối bên ngoài | Chưa thao tác trực tiếp WPF/WebView2, in chứng từ hoặc chuyển tiền thật. Kiểm thử giao dịch dùng dữ liệu giả lập trong môi trường kiểm thử. |
+
+Phạm vi sửa áp dụng cho nghiệp vụ xử lý từ bản này. Không tự sửa lại hóa đơn hoặc khoản thu lịch sử. Các khoản đã thu cần hoàn tiền hoặc thay đổi tổng tiền khi thay thế phải được đối soát riêng.

@@ -274,6 +274,16 @@ public sealed class CustomerMeterService
                 customer.Code = code;
                 customer.FullName = fullName;
                 customer.Address = address;
+                if (customer.CustomerType != request.CustomerType && meter.ContractId.HasValue)
+                {
+                    var purposes = await db.ContractPurposes.Include(p => p.TariffGroup)
+                        .Where(p => p.ContractId == meter.ContractId).ToListAsync(cancellationToken);
+                    if (purposes.Count == 1 && purposes[0].TariffGroup.Code is "SH" or "KD_KHAC")
+                    {
+                        var group = request.CustomerType == CustomerType.Business ? "KD_KHAC" : "SH";
+                        purposes[0].TariffGroup = await db.TariffGroups.SingleAsync(g => g.Code == group, cancellationToken);
+                    }
+                }
                 customer.CustomerType = request.CustomerType;
                 if (request.CccdMst is not null)
                 {

@@ -68,9 +68,6 @@ const FILTERS: { key: InvoiceListFilter; label: string }[] = [
 
 const PAYMENT_METHODS: { key: PaymentMethod; label: string }[] = [
   { key: 'Cash', label: 'Tiền mặt tại quầy' },
-  { key: 'BankTransfer', label: 'Chuyển khoản VietQR' },
-  { key: 'EWallet', label: 'Ví điện tử' },
-  { key: 'AutoDebit', label: 'Trích nợ tự động' },
 ];
 
 function formatPaymentMethodText(method: PaymentMethod | null | undefined): string {

@@ -137,7 +137,7 @@ public sealed class SePayVerificationService
                 "CustomerId");
         }
 
-        if (invoice.InvoiceStatus == InvoiceStatus.Draft || invoice.InvoiceStatus == InvoiceStatus.Adjusted)
+        if (invoice.InvoiceStatus is not (InvoiceStatus.Unpaid or InvoiceStatus.Overdue or InvoiceStatus.Paid))
         {
             throw new DomainValidationException(
                 $"Hóa đơn {invoice.InvoiceNumber} chưa phát hành chính thức hoặc đã điều chỉnh.",
@@ -187,24 +187,20 @@ public sealed class SePayVerificationService
 
         foreach (var tx in transactions)
         {
-            if (tx.AmountIn <= 0)
+            if (tx.AmountIn <= 0 || tx.AmountOut > 0 || !long.TryParse(tx.Id, out var txId) || txId <= 0)
             {
                 continue;
             }
 
-            if (!string.IsNullOrWhiteSpace(settings.AccountNumber) &&
-                !string.IsNullOrWhiteSpace(tx.AccountNumber) &&
-                !string.Equals(tx.AccountNumber.Trim(), settings.AccountNumber.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(settings.AccountNumber) || string.IsNullOrWhiteSpace(tx.Id) ||
+                !string.Equals(tx.AccountNumber?.Trim(), settings.AccountNumber.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
             var normContent = NormalizeAlphanumeric(tx.TransactionContent);
             var normCode = NormalizeAlphanumeric(tx.Code);
-            var isContentMatch = !string.IsNullOrEmpty(invoiceKey) &&
-                (normContent.Contains(invoiceKey, StringComparison.Ordinal) ||
-                 normCode.Contains(invoiceKey, StringComparison.Ordinal));
-
+            var isContentMatch = MatchesInvoice(normContent, normCode, invoiceKey);
             if (!isContentMatch)
             {
                 continue;
@@ -216,8 +212,9 @@ public sealed class SePayVerificationService
                 continue;
             }
 
-            var amountVnd = (long)Math.Round(tx.AmountIn, MidpointRounding.AwayFromZero);
-            var bankRef = BuildBankReferenceCode(tx.Id, tx.ReferenceNumber);
+            if (tx.AmountIn != invoice.TotalVnd) continue;
+            var amountVnd = invoice.TotalVnd;
+            var bankRef = BuildBankReferenceCode(txId.ToString(CultureInfo.InvariantCulture));
             return await SettleInvoiceWithSePayAsync(
                 invoiceId: invoice.Id,
                 bankReferenceCode: bankRef,
@@ -265,7 +262,7 @@ public sealed class SePayVerificationService
         var settings = _settingsOverride ?? SePayConfig.LoadSettings();
         var expectedKey = !string.IsNullOrWhiteSpace(expectedApiKeyOverride)
             ? expectedApiKeyOverride.Trim()
-            : (!string.IsNullOrWhiteSpace(settings.WebhookApiKey) ? settings.WebhookApiKey.Trim() : settings.ApiToken.Trim());
+            : settings.WebhookApiKey.Trim();
 
         if (!VerifyWebhookAuthorization(authorizationHeader, expectedKey))
         {
@@ -277,6 +274,11 @@ public sealed class SePayVerificationService
                 InvoiceId: 0,
                 InvoiceNumber: string.Empty));
         }
+
+        if (payload.Id <= 0 || string.IsNullOrWhiteSpace(settings.AccountNumber) ||
+            !string.Equals(payload.AccountNumber?.Trim(), settings.AccountNumber.Trim(), StringComparison.OrdinalIgnoreCase))
+            return (400, false, new SePayVerifyResultDto(false, false, "INVALID_TRANSACTION",
+                "Sai tài khoản nhận hoặc thiếu mã giao dịch.", 0, string.Empty));
 
         if (!string.Equals(payload.TransferType, "in", StringComparison.OrdinalIgnoreCase) || payload.TransferAmount <= 0)
         {
@@ -291,14 +293,14 @@ public sealed class SePayVerificationService
 
         var normContent = NormalizeAlphanumeric(payload.Content);
         var normCode = NormalizeAlphanumeric(payload.Code);
-        var bankRef = BuildBankReferenceCode(payload.Id.ToString(CultureInfo.InvariantCulture), payload.ReferenceCode);
+        var bankRef = BuildBankReferenceCode(payload.Id.ToString(CultureInfo.InvariantCulture));
 
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
 
         var existingPayment = await db.Payments
             .AsNoTracking()
             .Include(p => p.Invoice)
-            .FirstOrDefaultAsync(p => p.BankReferenceCode == bankRef, cancellationToken);
+            .FirstOrDefaultAsync(p => (p.BankReferenceCode == bankRef || p.BankReferenceCode!.StartsWith(bankRef + "-")), cancellationToken);
         if (existingPayment is not null)
         {
             return (200, true, new SePayVerifyResultDto(
@@ -318,21 +320,16 @@ public sealed class SePayVerificationService
         var candidates = await db.Invoices
             .AsNoTracking()
             .Where(i => i.Payment == null &&
-                        i.InvoiceStatus != InvoiceStatus.Paid &&
-                        i.InvoiceStatus != InvoiceStatus.Draft &&
-                        i.InvoiceStatus != InvoiceStatus.Adjusted)
+                        (i.InvoiceStatus == InvoiceStatus.Unpaid || i.InvoiceStatus == InvoiceStatus.Overdue))
             .OrderByDescending(i => i.Id)
             .Select(i => new { i.Id, i.InvoiceNumber, i.TotalVnd })
             .ToListAsync(cancellationToken);
 
-        var matched = candidates
+        var matches = candidates
             .Select(c => new { Candidate = c, Key = NormalizeAlphanumeric(c.InvoiceNumber) })
-            .Where(x => !string.IsNullOrEmpty(x.Key) &&
-                        (normContent.Contains(x.Key, StringComparison.Ordinal) ||
-                         normCode.Contains(x.Key, StringComparison.Ordinal)))
-            .OrderByDescending(x => x.Key.Length)
-            .FirstOrDefault();
+            .Where(x => MatchesInvoice(normContent, normCode, x.Key)).Take(2).ToList();
 
+        var matched = matches.Count == 1 ? matches[0] : null;
         if (matched is null)
         {
             return (200, true, new SePayVerifyResultDto(
@@ -346,7 +343,7 @@ public sealed class SePayVerificationService
         }
 
         var receivedVnd = (long)Math.Round(payload.TransferAmount, MidpointRounding.AwayFromZero);
-        if (receivedVnd < matched.Candidate.TotalVnd)
+        if (payload.TransferAmount < matched.Candidate.TotalVnd)
         {
             return (200, true, new SePayVerifyResultDto(
                 Paid: false,
@@ -359,6 +356,10 @@ public sealed class SePayVerificationService
                 MatchedContent: payload.Content,
                 TransactionDate: payload.TransactionDate));
         }
+
+        if (payload.TransferAmount != matched.Candidate.TotalVnd)
+            return (200, true, new SePayVerifyResultDto(false, false, "AMOUNT_MISMATCH",
+                "Số tiền chuyển khoản không khớp. Cần đối soát.", matched.Candidate.Id, matched.Candidate.InvoiceNumber));
 
         var result = await SettleInvoiceWithSePayAsync(
             invoiceId: matched.Candidate.Id,
@@ -519,16 +520,19 @@ public sealed class SePayVerificationService
         CancellationToken cancellationToken)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
 
         try
         {
             var duplicateRef = await db.Payments
                 .AsNoTracking()
-                .FirstOrDefaultAsync(p => p.BankReferenceCode == bankReferenceCode, cancellationToken);
+                .FirstOrDefaultAsync(p => (p.BankReferenceCode == bankReferenceCode || p.BankReferenceCode!.StartsWith(bankReferenceCode + "-")), cancellationToken);
             if (duplicateRef is not null)
             {
                 await tx.RollbackAsync(cancellationToken);
+                if (duplicateRef.InvoiceId != invoiceId)
+                    return new SePayVerifyResultDto(false, false, "REFERENCE_USED",
+                        "Giao dịch đã được sử dụng.", invoiceId, string.Empty);
                 var existingInv = await db.Invoices.AsNoTracking().FirstOrDefaultAsync(i => i.Id == duplicateRef.InvoiceId, cancellationToken);
                 return new SePayVerifyResultDto(
                     Paid: true,
@@ -570,6 +574,9 @@ public sealed class SePayVerificationService
                     CheckedTransactionCount: checkedCount);
             }
 
+            if (invoice.InvoiceStatus is not (InvoiceStatus.Unpaid or InvoiceStatus.Overdue) ||
+                receivedAmountVnd != invoice.TotalVnd)
+                throw new DomainValidationException("Hóa đơn chưa đủ điều kiện gạch nợ.");
             var rawNote = $"Xác thực tự động qua {sourceLabel} (TK {accountNumber}) - {matchedContent}".Trim();
             var payment = new Payment
             {
@@ -583,39 +590,7 @@ public sealed class SePayVerificationService
 
             db.Payments.Add(payment);
             invoice.InvoiceStatus = InvoiceStatus.Paid;
-
-            var openCutoffs = await db.CutoffOrders
-                .Where(o => o.InvoiceId == invoice.Id &&
-                            o.OrderType == CutoffOrderType.Cutoff &&
-                            (o.Status == CutoffOrderStatus.Proposed ||
-                             o.Status == CutoffOrderStatus.Approved ||
-                             o.Status == CutoffOrderStatus.Notified24h))
-                .ToListAsync(cancellationToken);
-
-            foreach (var o in openCutoffs)
-            {
-                o.Status = CutoffOrderStatus.CancelledPaid;
-                o.Note = Truncate($"{o.Note} | Tự động hủy do thanh toán SePay ({bankReferenceCode}).".Trim(' ', '|'), 300);
-            }
-
-            var autoReconnect = false;
-            if (invoice.Contract is not null && invoice.Contract.Status == ContractStatus.SuspendedForDebt)
-            {
-                invoice.Contract.Status = ContractStatus.Active;
-                db.CutoffOrders.Add(new CutoffOrder
-                {
-                    InvoiceId = invoice.Id,
-                    ContractId = invoice.Contract.Id,
-                    OrderCode = $"TL-{DateTime.UtcNow:yyyyMMddHHmmss}-{invoice.Id}",
-                    OrderType = CutoffOrderType.Reconnect,
-                    Status = CutoffOrderStatus.Approved,
-                    ProposedBy = "system-sepay",
-                    ApprovedBy = "system-auto",
-                    ApprovedAt = DateTime.UtcNow,
-                    Note = "Tự động phát lệnh tái lập cấp điện (<= 24h) sau khi SePay xác thực thanh toán đủ."
-                });
-                autoReconnect = true;
-            }
+            var autoReconnect = await DebtCutoffService.OnPaymentAsync(db, invoice, cancellationToken);
 
             db.NotificationLogs.Add(new NotificationLog
             {
@@ -703,14 +678,17 @@ public sealed class SePayVerificationService
                CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
     }
 
-    private static string BuildBankReferenceCode(string txId, string? referenceNumber)
+    // Webhook và truy vấn API có thể trả số tham chiếu khác nhau cho cùng một ID.
+    private static string BuildBankReferenceCode(string txId) => $"SEPAY-{txId.Trim()}";
+
+    private static bool MatchesInvoice(string content, string code, string key)
     {
-        var cleanId = string.IsNullOrWhiteSpace(txId) ? DateTime.UtcNow.ToString("yyyyMMddHHmmss") : txId.Trim();
-        var cleanRef = string.IsNullOrWhiteSpace(referenceNumber) ? string.Empty : referenceNumber.Trim();
-        var combined = string.IsNullOrEmpty(cleanRef)
-            ? $"SEPAY-{cleanId}"
-            : $"SEPAY-{cleanId}-{cleanRef}";
-        return Truncate(combined, 60);
+        if (key.Length == 0) return false;
+        var index = content.IndexOf("TTDIEN" + key, StringComparison.Ordinal);
+        if (index < 0) return code == key;
+        var end = index + 6 + key.Length;
+        return (end == content.Length || !char.IsAsciiDigit(content[end])) &&
+            content.IndexOf("TTDIEN", StringComparison.Ordinal) == content.LastIndexOf("TTDIEN", StringComparison.Ordinal);
     }
 
     private static string Truncate(string value, int maxLen) =>

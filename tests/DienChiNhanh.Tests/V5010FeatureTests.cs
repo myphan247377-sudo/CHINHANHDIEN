@@ -195,11 +195,11 @@ public sealed class V5010FeatureTests
         // A: 2 kỳ đã thanh toán (10/2026, 11/2026) + 1 kỳ chưa thanh toán (12/2026)
         var rA10 = await readingService.SaveDraftReadingAsync(custA.MeterId, 2026, 10, 220);
         var invA10 = await invoiceService.IssueAsync(rA10.Id);
-        await paymentService.RecordFullPaymentAsync(invA10.InvoiceId, new DateTime(2026, 11, 2, 9, 15, 0), "CK T10", PaymentMethod.BankTransfer);
+        await paymentService.RecordFullPaymentAsync(invA10.InvoiceId, new DateTime(2026, 11, 2, 9, 15, 0), "Thu T10", PaymentMethod.Cash);
 
         var rA11 = await readingService.SaveDraftReadingAsync(custA.MeterId, 2026, 11, 370);
         var invA11 = await invoiceService.IssueAsync(rA11.Id);
-        await paymentService.RecordFullPaymentAsync(invA11.InvoiceId, new DateTime(2026, 12, 3, 14, 30, 0), "CK T11", PaymentMethod.BankTransfer);
+        await paymentService.RecordFullPaymentAsync(invA11.InvoiceId, new DateTime(2026, 12, 3, 14, 30, 0), "Thu T11", PaymentMethod.Cash);
 
         var rA12 = await readingService.SaveDraftReadingAsync(custA.MeterId, 2026, 12, 500);
         var invA12Unpaid = await invoiceService.IssueAsync(rA12.Id);
@@ -207,7 +207,7 @@ public sealed class V5010FeatureTests
         // B: 1 kỳ đã thanh toán (10/2026)
         var rB10 = await readingService.SaveDraftReadingAsync(custB.MeterId, 2026, 10, 180);
         var invB10 = await invoiceService.IssueAsync(rB10.Id);
-        await paymentService.RecordFullPaymentAsync(invB10.InvoiceId, new DateTime(2026, 11, 5, 10, 0, 0), "CK B", PaymentMethod.BankTransfer);
+        await paymentService.RecordFullPaymentAsync(invB10.InvoiceId, new DateTime(2026, 11, 5, 10, 0, 0), "Thu B", PaymentMethod.Cash);
 
         // Gán BankReferenceCode cho đơn T11 của A để kiểm tra mapping
         await using (var db = await scope.ContextFactory.CreateDbContextAsync())

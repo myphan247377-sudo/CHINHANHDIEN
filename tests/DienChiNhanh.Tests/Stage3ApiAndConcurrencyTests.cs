@@ -185,10 +185,16 @@ public sealed class Stage3ApiAndConcurrencyTests
             note = "Thanh toán qua API Giai đoạn 3",
             paymentMethod = PaymentMethod.BankTransfer
         }, JsonOptions);
-        Assert.Equal(HttpStatusCode.OK, payRes.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, payRes.StatusCode);
+        var cash = await client.PostAsJsonAsync("/api/payments/record-full",
+            new { invoiceId = issued.InvoiceId, paymentMethod = PaymentMethod.Cash }, JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, cash.StatusCode);
 
-        // Khách hàng tra cứu ẩn danh trên Cổng công khai
+        // Tra cứu cần đăng nhập, cổng web vẫn mở công khai.
         using var publicClient = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await publicClient.GetAsync("/api/public/lookup?customerCode=PE01001289")).StatusCode);
+        publicClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            await LoginAndGetTokenAsync(publicClient, "khachhang", "123456"));
         var lookupRes = await publicClient.GetAsync("/api/public/lookup?customerCode=PE01001289&periodYear=2026&periodMonth=11");
         Assert.Equal(HttpStatusCode.OK, lookupRes.StatusCode);
         var lookupJson = await lookupRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);

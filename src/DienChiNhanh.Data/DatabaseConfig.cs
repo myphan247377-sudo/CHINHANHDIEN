@@ -1,15 +1,14 @@
-using System.Reflection;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 
 namespace DienChiNhanh.Data;
 
 public sealed record DatabaseConnectionSettings(
-    string Server = "xphanvanmy.mssql.somee.com",
-    string Database = "xphanvanmy",
-    bool UseWindowsAuth = false,
-    string Username = "xphanvanmy_SQLLogin_1",
-    string Password = "hk9es1of8o",
+    string Server = @".\SQLEXPRESS",
+    string Database = "DienChiNhanh",
+    bool UseWindowsAuth = true,
+    string Username = "",
+    string Password = "",
     bool TrustServerCertificate = true,
     string ConnectionMode = "DirectSql",
     string ApiBaseUrl = "http://localhost:5088");
@@ -19,8 +18,6 @@ public sealed record DatabaseConnectionSettings(
 /// </summary>
 public static class DatabaseConfig
 {
-    private const string EmbeddedDefaultConfigName = "DienChiNhanh.Desktop.Assets.default-db-config.json";
-
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -89,24 +86,6 @@ public static class DatabaseConfig
             {
                 // Bỏ qua nếu appsettings.json không hợp lệ.
             }
-        }
-
-        try
-        {
-            var entryAssembly = Assembly.GetEntryAssembly();
-            using var embeddedStream = entryAssembly?.GetManifestResourceStream(EmbeddedDefaultConfigName);
-            if (embeddedStream is not null)
-            {
-                var embedded = JsonSerializer.Deserialize<DatabaseConnectionSettings>(embeddedStream, JsonOptions);
-                if (embedded is not null && (!string.IsNullOrWhiteSpace(embedded.Server) && !string.IsNullOrWhiteSpace(embedded.Database) || string.Equals(embedded.ConnectionMode, "ApiServer", StringComparison.OrdinalIgnoreCase)))
-                {
-                    return NormalizeSettings(embedded);
-                }
-            }
-        }
-        catch
-        {
-            // Bỏ qua nếu cấu hình nhúng không hợp lệ.
         }
 
         return new DatabaseConnectionSettings();

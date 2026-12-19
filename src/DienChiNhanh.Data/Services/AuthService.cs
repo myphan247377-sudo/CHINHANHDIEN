@@ -82,6 +82,8 @@ public sealed class AuthService
             if (user.FailedLoginCount >= MaxFailedLoginAttempts)
             {
                 user.LockoutEndUtc = nowUtc.Add(LockoutDuration);
+                user.RefreshToken = null;
+                user.RefreshTokenExpiryUtc = null;
                 await db.SaveChangesAsync(cancellationToken);
                 throw new DomainValidationException(
                     "Tài khoản đã bị tạm khóa 15 phút do nhập sai mật khẩu 5 lần liên tiếp.",
@@ -131,7 +133,7 @@ public sealed class AuthService
             .Include(u => u.Customer)
             .FirstOrDefaultAsync(u => u.RefreshToken == token, cancellationToken);
 
-        if (user is null || !user.IsActive ||
+        if (user is null || !user.IsActive || user.LockoutEndUtc > DateTime.UtcNow || user.RefreshToken != token ||
             !user.RefreshTokenExpiryUtc.HasValue || user.RefreshTokenExpiryUtc.Value <= DateTime.UtcNow)
         {
             throw new DomainValidationException("Phiên làm mới đã hết hạn hoặc không hợp lệ.", "RefreshToken");
@@ -147,9 +149,11 @@ public sealed class AuthService
 
         var newToken = GenerateRefreshToken();
         var newExpiry = DateTime.UtcNow.AddDays(7);
-        user.RefreshToken = newToken;
-        user.RefreshTokenExpiryUtc = newExpiry;
-        await db.SaveChangesAsync(cancellationToken);
+        var changed = await db.AppUsers.Where(u => u.Id == user.Id && u.IsActive && u.RefreshToken == token)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.RefreshToken, newToken)
+                .SetProperty(u => u.RefreshTokenExpiryUtc, newExpiry), cancellationToken);
+        if (changed != 1)
+            throw new DomainValidationException("Phiên làm mới đã bị thu hồi.", "RefreshToken");
 
         return (MapDto(user), newToken, newExpiry);
     }
@@ -266,6 +270,11 @@ public sealed class AuthService
                 }
             }
 
+            if (entity.Username != username || entity.Role != request.Role || entity.CustomerId != linkedCustomer?.Id)
+            {
+                entity.RefreshToken = null;
+                entity.RefreshTokenExpiryUtc = null;
+            }
             entity.Username = username;
             entity.FullName = fullName;
             entity.Role = request.Role;
@@ -279,6 +288,8 @@ public sealed class AuthService
                     throw new DomainValidationException("Mật khẩu mới phải có ít nhất 6 ký tự.", "Password");
                 }
 
+                entity.RefreshToken = null;
+                entity.RefreshTokenExpiryUtc = null;
                 entity.PasswordHash = PasswordHasher.HashPassword(request.Password);
                 entity.EncryptedPassword = PasswordProtector.Protect(request.Password);
                 entity.FailedLoginCount = 0;
@@ -327,6 +338,8 @@ public sealed class AuthService
             .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken)
             ?? throw new DomainValidationException("Không tìm thấy tài khoản cần đổi mật khẩu.");
 
+        user.RefreshToken = null;
+        user.RefreshTokenExpiryUtc = null;
         user.PasswordHash = PasswordHasher.HashPassword(newPassword);
         user.EncryptedPassword = PasswordProtector.Protect(newPassword);
         user.FailedLoginCount = 0;
@@ -367,6 +380,8 @@ public sealed class AuthService
                 "CustomerId");
         }
 
+        user.RefreshToken = null;
+        user.RefreshTokenExpiryUtc = null;
         user.IsActive = isActive;
         if (isActive)
         {

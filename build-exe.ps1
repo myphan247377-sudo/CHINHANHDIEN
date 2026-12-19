@@ -15,14 +15,6 @@ finally {
     Pop-Location
 }
 
-$localDbConfig = Join-Path $env:LOCALAPPDATA "DienChiNhanh\db-config.json"
-$embeddedConfigTarget = Join-Path $root "src\DienChiNhanh.Desktop\Assets\default-db-config.json"
-if (Test-Path $localDbConfig) {
-    Copy-Item -Path $localDbConfig -Destination $embeddedConfigTarget -Force
-    $cfgObj = Get-Content $embeddedConfigTarget -Raw | ConvertFrom-Json
-    Write-Host "=== Da nhung cau hinh SQL Server mac dinh vao .exe: $($cfgObj.Server) / $($cfgObj.Database) ===" -ForegroundColor Yellow
-}
-
 Write-Host "=== 2. Build & Kiem thu tu dong toan bo Solution ===" -ForegroundColor Cyan
 Push-Location $root
 try {

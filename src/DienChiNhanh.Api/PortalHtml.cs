@@ -268,10 +268,16 @@ internal static class PortalHtml
         <h2>Tra cứu hóa đơn &amp; lịch sử sử dụng điện</h2>
         <div class="row">
           <div class="field">
-            <label for="customerCodeInput">Mã khách hàng (mẫu: PE01001289, PE01001290, PE01001294)</label>
-            <input id="customerCodeInput" type="text" placeholder="Ví dụ: PE01001289" value="PE01001289" />
+            <label for="loginName">Tài khoản khách hàng</label>
+            <input id="loginName" autocomplete="username" />
           </div>
-          <button class="btn" onclick="loadCustomerOverview()">Tra cứu ngay</button>
+          <div class="field">
+            <label for="loginPassword">Mật khẩu</label>
+            <input id="loginPassword" type="password" autocomplete="current-password" />
+          </div>
+          <input id="customerCodeInput" type="hidden" />
+          <button class="btn" onclick="portalLogin()">Đăng nhập và tra cứu</button>
+          <button class="btn btn-outline" onclick="portalLogout()">Đăng xuất</button>
         </div>
         <div id="lookupAlert" class="alert alert-err"></div>
       </div>
@@ -299,7 +305,7 @@ internal static class PortalHtml
             <div style="flex:1; min-width:220px;">
               <div id="qrDetails" style="font-size:13px; line-height:1.6;"></div>
               <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap;">
-                <button class="btn btn-emerald" onclick="simulateVietQrPay()">Xác nhận thanh toán VietQR (Webhook Sandbox)</button>
+                <button class="btn btn-emerald" onclick="verifyVietQrPay()">Kiểm tra giao dịch SePay</button>
               </div>
             </div>
           </div>
@@ -422,6 +428,41 @@ internal static class PortalHtml
     const fmt = (n) => new Intl.NumberFormat('vi-VN').format(Number(n || 0)) + ' đ';
     const fmtKwh = (n) => new Intl.NumberFormat('vi-VN').format(Number(n || 0)) + ' kWh';
     let currentInvoiceId = null;
+    let token = '';
+    const authHeaders = () => token ? { Authorization: 'Bearer ' + token } : {};
+    const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+
+    async function portalLogin() {
+      if (token) return showAlert('lookupAlert', 'Hãy đăng xuất trước khi đổi tài khoản.', false);
+      const password = document.getElementById('loginPassword');
+      const body = JSON.stringify({ username: document.getElementById('loginName').value.trim(), password: password.value });
+      password.value = '';
+      try {
+        const res = await fetch('/api/v1/auth/login', {method:'POST', headers:{'Content-Type':'application/json'}, body});
+        const data = await res.json();
+        if (!res.ok || data.user?.role !== 'Customer' || !data.user.customerCode)
+          return showAlert('lookupAlert', data.error || 'Cần tài khoản khách hàng hợp lệ.', false);
+        token = data.token;
+        document.getElementById('customerCodeInput').value = data.user.customerCode;
+        await loadCustomerOverview();
+      } catch { showAlert('lookupAlert', 'Không kết nối được máy chủ.', false); }
+    }
+
+    async function portalLogout() {
+      try { await fetch('/api/auth/logout', { method:'POST', headers:authHeaders() }); }
+      finally { token = ''; document.getElementById('overviewResult').classList.add('hidden'); location.reload(); }
+    }
+
+    async function openInvoice(id, type) {
+      const res = await fetch('/api/v1/invoices/' + id + '/' + type, {headers:authHeaders()});
+      if (!res.ok) return showAlert('lookupAlert', 'Không tải được hóa đơn. Kiểm tra phiên đăng nhập.', false);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await res.blob());
+      if (type === 'xml') link.download = 'HoaDon-' + id + '.xml';
+      else { link.target = '_blank'; link.rel = 'noopener'; }
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    }
 
     function switchTab(name, btn) {
       document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
@@ -452,11 +493,11 @@ internal static class PortalHtml
       }
 
       try {
-        const res = await fetch('/api/v1/portal/overview?customerCode=' + encodeURIComponent(code));
+        const res = await fetch('/api/v1/portal/overview?customerCode=' + encodeURIComponent(code), {headers:authHeaders()});
         const data = await res.json();
-        if (!res.ok) {
+        if (!res.ok || !data) {
           document.getElementById('overviewResult').classList.add('hidden');
-          showAlert('lookupAlert', data.error || 'Không tìm thấy khách hàng.', false);
+          showAlert('lookupAlert', data?.error || 'Không tìm thấy khách hàng.', false);
           return;
         }
 
@@ -464,11 +505,11 @@ internal static class PortalHtml
         document.getElementById('reqCustomerCode').value = data.customerCode;
 
         document.getElementById('customerInfoKv').innerHTML = `
-          <div class="kv"><span class="k">Mã khách hàng</span><span class="v">${data.customerCode}</span></div>
-          <div class="kv"><span class="k">Họ tên / Đơn vị</span><span class="v">${data.customerName}</span></div>
-          <div class="kv"><span class="k">Địa chỉ</span><span class="v">${data.address || '-'}</span></div>
-          <div class="kv"><span class="k">Điện thoại</span><span class="v">${data.phone || '-'}</span></div>
-          <div class="kv"><span class="k">Định mức hộ dùng chung</span><span class="v">${data.householdCount} hộ</span></div>
+          <div class="kv"><span class="k">Mã khách hàng</span><span class="v">${escapeHtml(data.customerCode)}</span></div>
+          <div class="kv"><span class="k">Họ tên / Đơn vị</span><span class="v">${escapeHtml(data.customerName)}</span></div>
+          <div class="kv"><span class="k">Địa chỉ</span><span class="v">${escapeHtml(data.address || '-')}</span></div>
+          <div class="kv"><span class="k">Điện thoại</span><span class="v">${escapeHtml(data.phone || '-')}</span></div>
+          <div class="kv"><span class="k">Định mức hộ dùng chung</span><span class="v">${escapeHtml(data.householdCount)} hộ</span></div>
         `;
 
         const inv = data.latestInvoice;
@@ -492,19 +533,19 @@ internal static class PortalHtml
           badge.textContent = inv.isPaid ? 'Đã thanh toán' : 'Chưa thanh toán';
 
           document.getElementById('invoiceInfoKv').innerHTML = `
-            <div class="kv"><span class="k">Số hóa đơn</span><span class="v">${inv.invoiceNumber}</span></div>
-            <div class="kv"><span class="k">Kỳ hóa đơn</span><span class="v">${String(inv.periodMonth).padStart(2, '0')}/${inv.periodYear}</span></div>
-            <div class="kv"><span class="k">Công tơ / Chỉ số</span><span class="v">${inv.meterSerialSnapshot} (${inv.oldIndex} → ${inv.newIndex})</span></div>
+            <div class="kv"><span class="k">Số hóa đơn</span><span class="v">${escapeHtml(inv.invoiceNumber)}</span></div>
+            <div class="kv"><span class="k">Kỳ hóa đơn</span><span class="v">${String(inv.periodMonth).padStart(2, '0')}/${escapeHtml(inv.periodYear)}</span></div>
+            <div class="kv"><span class="k">Công tơ / Chỉ số</span><span class="v">${escapeHtml(inv.meterSerialSnapshot)} (${escapeHtml(inv.oldIndex)} → ${escapeHtml(inv.newIndex)})</span></div>
             <div class="kv"><span class="k">Sản lượng</span><span class="v">${fmtKwh(inv.consumptionKwh)}</span></div>
-            <div class="kv"><span class="k">Biểu giá áp dụng</span><span class="v">${inv.tariffSourceSnapshot}</span></div>
+            <div class="kv"><span class="k">Biểu giá áp dụng</span><span class="v">${escapeHtml(inv.tariffSourceSnapshot)}</span></div>
           `;
 
           let actionsHtml = `
-            <a class="btn btn-outline" href="/api/v1/invoices/${inv.invoiceId}/pdf" target="_blank">Xem bản thể hiện A4</a>
-            <a class="btn btn-outline" href="/api/v1/invoices/${inv.invoiceId}/xml" target="_blank">Tải XML NĐ 123</a>
+            <button class="btn btn-outline" onclick="openInvoice(${escapeHtml(inv.invoiceId)}, 'pdf')">Xem bản thể hiện A4</button>
+            <button class="btn btn-outline" onclick="openInvoice(${escapeHtml(inv.invoiceId)}, 'xml')">Tải XML NĐ 123</button>
           `;
           if (!inv.isPaid) {
-            actionsHtml += `<button class="btn btn-amber" onclick="openDynamicQr(${inv.invoiceId})">Thanh toán VietQR</button>`;
+            actionsHtml += `<button class="btn btn-amber" onclick="openDynamicQr(${escapeHtml(inv.invoiceId)})">Thanh toán VietQR</button>`;
             qrSection.classList.remove('hidden');
           } else {
             qrSection.classList.add('hidden');
@@ -513,8 +554,8 @@ internal static class PortalHtml
 
           document.getElementById('tierTableBody').innerHTML = (inv.lines || []).map(l => `
             <tr>
-              <td>Bậc ${l.tierOrder}: ${l.tierDescription}</td>
-              <td class="num">${l.kwh}</td>
+              <td>Bậc ${escapeHtml(l.tierOrder)}: ${escapeHtml(l.tierDescription)}</td>
+              <td class="num">${escapeHtml(l.kwh)}</td>
               <td class="num">${new Intl.NumberFormat('vi-VN').format(l.unitPriceVnd)}</td>
               <td class="num">${fmt(l.lineAmountVnd)}</td>
             </tr>
@@ -544,10 +585,10 @@ internal static class PortalHtml
       chart.innerHTML = history.map(h => {
         const px = Math.max(12, Math.round((h.consumptionKwh / maxKwh) * 120));
         return `
-          <div class="bar-col" title="${h.label}: ${fmtKwh(h.consumptionKwh)} - ${fmt(h.totalVnd)}">
-            <div style="font-weight:700; color:var(--text);">${h.consumptionKwh}</div>
-            <div class="bar ${h.isPaid ? 'paid' : ''}" style="height:${px}px;"></div>
-            <div style="color:var(--muted);">${h.label}</div>
+          <div class="bar-col" title="${escapeHtml(h.label)}: ${fmtKwh(h.consumptionKwh)} - ${fmt(h.totalVnd)}">
+            <div style="font-weight:700; color:var(--text);">${escapeHtml(h.consumptionKwh)}</div>
+            <div class="bar ${escapeHtml(h.isPaid ? 'paid' : '')}" style="height:${px}px;"></div>
+            <div style="color:var(--muted);">${escapeHtml(h.label)}</div>
           </div>
         `;
       }).join('');
@@ -557,7 +598,7 @@ internal static class PortalHtml
       hideAlert('payAlert');
       const res = await fetch('/api/v1/portal/create-qr', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ invoiceId })
       });
       const qr = await res.json();
@@ -571,7 +612,7 @@ internal static class PortalHtml
         matrix.style.display = 'block';
         matrix.style.width = 'auto';
         matrix.style.padding = '0';
-        matrix.innerHTML = `<img src="${qr.qrImageUrl}" alt="VietQR TPBank" style="width:190px;height:auto;border-radius:8px;background:#fff;padding:6px;border:1px solid #cbd5e1;" onerror="this.style.display='none'" />`;
+        matrix.innerHTML = `<img src="${escapeHtml(qr.qrImageUrl)}" alt="VietQR TPBank" style="width:190px;height:auto;border-radius:8px;background:#fff;padding:6px;border:1px solid #cbd5e1;" onerror="this.style.display='none'" />`;
       } else {
         const seed = qr.qrPayload || qr.bankReferenceCode;
         let cells = '';
@@ -584,23 +625,23 @@ internal static class PortalHtml
       }
 
       document.getElementById('qrDetails').innerHTML = `
-        <div><strong>Ngân hàng:</strong> ${qr.bankName || 'TPBank'} · <strong>STK:</strong> <code>${qr.accountNumber || '10007032005'}</code> · <strong>Chủ TK:</strong> ${qr.accountHolderName || 'PHAN VAN MY'}</div>
-        <div><strong>Số hóa đơn:</strong> ${qr.invoiceNumber} · <strong>Số tiền:</strong> <span style="color:var(--evn-red); font-weight:800;">${fmt(qr.amountVnd)}</span></div>
-        <div><strong>Mã tham chiếu giao dịch:</strong> <code>${qr.bankReferenceCode}</code></div>
-        <div><strong>Nội dung chuyển khoản:</strong> <code>${qr.transferContent}</code></div>
+        <div><strong>Ngân hàng:</strong> ${escapeHtml(qr.bankName || 'TPBank')} · <strong>STK:</strong> <code>${escapeHtml(qr.accountNumber || '10007032005')}</code> · <strong>Chủ TK:</strong> ${escapeHtml(qr.accountHolderName || 'PHAN VAN MY')}</div>
+        <div><strong>Số hóa đơn:</strong> ${escapeHtml(qr.invoiceNumber)} · <strong>Số tiền:</strong> <span style="color:var(--evn-red); font-weight:800;">${fmt(qr.amountVnd)}</span></div>
+        <div><strong>Mã tham chiếu giao dịch:</strong> <code>${escapeHtml(qr.bankReferenceCode)}</code></div>
+        <div><strong>Nội dung chuyển khoản:</strong> <code>${escapeHtml(qr.transferContent)}</code></div>
       `;
       document.getElementById('qrBox').classList.add('show');
     }
 
-    async function simulateVietQrPay() {
+    async function verifyVietQrPay() {
       if (!currentInvoiceId) return;
-      const res = await fetch('/api/v1/portal/simulate-vietqr-pay', {
+      const res = await fetch('/api/v1/payments/verify-sepay', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ invoiceId: currentInvoiceId })
       });
       const data = await res.json();
-      if (!res.ok) {
+      if (!res.ok || !data.paid) {
         showAlert('lookupAlert', data.message || data.error || 'Thanh toán VietQR thất bại.', false);
         return;
       }
@@ -625,8 +666,8 @@ internal static class PortalHtml
       document.getElementById('estResult').classList.remove('hidden');
       document.getElementById('estBody').innerHTML = (data.lines || []).map(l => `
         <tr>
-          <td>Bậc ${l.tierOrder}: ${l.tierDescription}</td>
-          <td class="num">${l.kwh}</td>
+          <td>Bậc ${escapeHtml(l.tierOrder)}: ${escapeHtml(l.tierDescription)}</td>
+          <td class="num">${escapeHtml(l.kwh)}</td>
           <td class="num">${new Intl.NumberFormat('vi-VN').format(l.unitPriceVnd)}</td>
           <td class="num">${fmt(l.lineAmountVnd)}</td>
         </tr>
@@ -657,7 +698,7 @@ internal static class PortalHtml
 
       const res = await fetch('/api/v1/portal/requests', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
       const data = await res.json();
@@ -666,7 +707,7 @@ internal static class PortalHtml
         return;
       }
 
-      showAlert('reqAlert', `Đã tiếp nhận yêu cầu mã ${data.requestCode}. Điện lực sẽ liên hệ SĐT ${data.phone}.`, true);
+      showAlert('reqAlert', `Đã tiếp nhận yêu cầu mã ${escapeHtml(data.requestCode)}. Điện lực sẽ liên hệ SĐT ${escapeHtml(data.phone)}.`, true);
       document.getElementById('reqDesc').value = '';
       if (payload.customerCode) {
         document.getElementById('customerCodeInput').value = payload.customerCode;
@@ -683,19 +724,18 @@ internal static class PortalHtml
       card.classList.remove('hidden');
       document.getElementById('reqHistoryBody').innerHTML = requests.map(r => `
         <tr>
-          <td><strong>${r.requestCode}</strong></td>
-          <td>${r.requestType}</td>
-          <td>${r.description}</td>
-          <td>${r.status}</td>
-          <td>${r.responseNote || 'Đang chờ tiếp nhận'}</td>
+          <td><strong>${escapeHtml(r.requestCode)}</strong></td>
+          <td>${escapeHtml(r.requestType)}</td>
+          <td>${escapeHtml(r.description)}</td>
+          <td>${escapeHtml(r.status)}</td>
+          <td>${escapeHtml(r.responseNote || 'Đang chờ tiếp nhận')}</td>
         </tr>
       `).join('');
     }
 
-    document.getElementById('customerCodeInput').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') loadCustomerOverview();
+    document.getElementById('loginPassword').addEventListener('keydown', e => {
+      if (e.key === 'Enter') portalLogin();
     });
-    loadCustomerOverview();
   </script>
 </body>
 </html>

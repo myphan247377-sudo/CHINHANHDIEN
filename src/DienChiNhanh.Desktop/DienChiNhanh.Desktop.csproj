@@ -21,18 +21,14 @@
     <AssemblyTitle>Electricity bill ProMax</AssemblyTitle>
     <Product>Electricity bill ProMax – Quản lý &amp; Tính tiền điện</Product>
     <Company>Electricity bill ProMax</Company>
-    <Version>5.0.11</Version>
-    <AssemblyVersion>5.0.11.0</AssemblyVersion>
-    <FileVersion>5.0.11.0</FileVersion>
+    <Version>5.0.12</Version>
+    <AssemblyVersion>5.0.12.0</AssemblyVersion>
+    <FileVersion>5.0.12.0</FileVersion>
     <Description>Hệ thống quản lý và tính tiền điện Electricity bill ProMax</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\webui\index.html" LogicalName="DienChiNhanh.Desktop.Assets.webui.index.html" />
-  </ItemGroup>
-
-  <ItemGroup Condition="Exists('Assets\default-db-config.json')">
-    <EmbeddedResource Include="Assets\default-db-config.json" LogicalName="DienChiNhanh.Desktop.Assets.default-db-config.json" />
   </ItemGroup>
 
 </Project>

@@ -170,14 +170,14 @@ public class Stage2FeatureTests
 
         var payment = await paymentService.RecordFullPaymentAsync(
             issued.InvoiceId,
-            note: "CK VietQR #8899",
-            paymentMethod: PaymentMethod.BankTransfer);
-        Assert.Equal(PaymentMethod.BankTransfer, payment.PaymentMethod);
+            note: "Thu tại quầy #8899",
+            paymentMethod: PaymentMethod.Cash);
+        Assert.Equal(PaymentMethod.Cash, payment.PaymentMethod);
 
         var detail = await invoiceService.GetDetailAsync(issued.InvoiceId);
         Assert.NotNull(detail);
-        Assert.Equal(PaymentMethod.BankTransfer, detail.PaymentMethod);
-        Assert.Equal("CK VietQR #8899", detail.PaymentNote);
+        Assert.Equal(PaymentMethod.Cash, detail.PaymentMethod);
+        Assert.Equal("Thu tại quầy #8899", detail.PaymentNote);
 
         await auditService.LogAsync(
             "thungan",

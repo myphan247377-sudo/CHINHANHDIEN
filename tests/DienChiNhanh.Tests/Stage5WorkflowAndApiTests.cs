@@ -19,7 +19,7 @@ namespace DienChiNhanh.Tests;
 
 public sealed class Stage5WorkflowAndApiTests
 {
-    private const string WebhookSecret = "DienChiNhanh-VietQR-HMAC-Secret-2026!";
+    private const string WebhookSecret = "test-only-hmac-key-7c227a3c14a3";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -332,10 +332,10 @@ public sealed class Stage5WorkflowAndApiTests
         Assert.NotEmpty(retryPublish.TaxCodes);
 
         // Xuất XML & HTML NĐ 123
-        var xml = await anonClient.GetStringAsync($"/api/v1/invoices/{invoiceId}/xml");
+        var xml = await clerkClient.GetStringAsync($"/api/v1/invoices/{invoiceId}/xml");
         Assert.Contains("<MCCQT>", xml);
         Assert.Contains(retryPublish.TaxCodes[0], xml);
-        var html = await anonClient.GetStringAsync($"/api/v1/invoices/{invoiceId}/pdf");
+        var html = await clerkClient.GetStringAsync($"/api/v1/invoices/{invoiceId}/pdf");
         Assert.Contains("HÓA ĐƠN GIÁ TRỊ GIA TĂNG", html);
 
         // TC17 & TC18: Tạo QR động -> chữ ký HMAC sai 401 -> chữ ký đúng 200 -> lặp lại 409 -> đối soát sao kê
@@ -422,9 +422,11 @@ public sealed class Stage5WorkflowAndApiTests
         var approveRes = await directorClient.PostAsJsonAsync($"/api/v1/cutoffs/{order!.Id}/approve", new { });
         Assert.Equal(HttpStatusCode.OK, approveRes.StatusCode);
 
-        // Khách hàng tự thanh toán qua nút giả lập VietQR trên Cổng KH
+        // Mô phỏng không thể gạch nợ. Quầy xác nhận tiền mặt trước khi thực thi lệnh.
         var portalPayRes = await anonClient.PostAsJsonAsync("/api/v1/portal/simulate-vietqr-pay", new { invoiceId });
-        Assert.Equal(HttpStatusCode.OK, portalPayRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, portalPayRes.StatusCode);
+        var cash = await cashierClient.PostAsJsonAsync("/api/v1/payments/counter", new { invoiceId, paymentMethod = PaymentMethod.Cash });
+        Assert.Equal(HttpStatusCode.OK, cash.StatusCode);
 
         // Kỹ thuật viên đi cắt điện nhưng hệ thống tự hủy lệnh vì KH vừa thanh toán
         var execRes = await meterClient.PostAsJsonAsync($"/api/v1/cutoffs/{order.Id}/execute", new { sealCode = "NIEM-999" });
@@ -434,13 +436,13 @@ public sealed class Stage5WorkflowAndApiTests
         Assert.Equal(CutoffOrderStatus.CancelledPaid, exec.FinalStatus);
 
         // Kiểm tra thêm các route Cổng KH (overview, estimate, submit request)
-        var overview = await anonClient.GetFromJsonAsync<CustomerPortalOverviewDto>("/api/v1/portal/overview?customerCode=PE01001290", JsonOptions);
+        var overview = await clerkClient.GetFromJsonAsync<CustomerPortalOverviewDto>("/api/v1/portal/overview?customerCode=PE01001290", JsonOptions);
         Assert.Equal("PE01001290", overview!.CustomerCode);
 
         var estimateRes = await anonClient.GetAsync("/api/v1/portal/estimate?kwh=250&householdCount=1");
         Assert.Equal(HttpStatusCode.OK, estimateRes.StatusCode);
 
-        var reqRes = await anonClient.PostAsJsonAsync("/api/v1/portal/requests", new SubmitCustomerRequestDto(
+        var reqRes = await clerkClient.PostAsJsonAsync("/api/v1/portal/requests", new SubmitCustomerRequestDto(
             "PE01001290", CustomerRequestType.BillingComplaint, "Khách hàng", "0901234567", "Hà Nội", "Đề nghị kiểm tra công tơ."), JsonOptions);
         Assert.Equal(HttpStatusCode.OK, reqRes.StatusCode);
     }
@@ -657,9 +659,12 @@ public sealed class Stage5WorkflowAndApiTests
         await Assert.ThrowsAsync<DienChiNhanh.Core.Billing.DomainValidationException>(() =>
             paymentService.RecordFullPaymentAsync(draftInvId));
 
-        // Inv1: đã thực thi cắt điện -> thu tiền tại quầy phải tự mở lại hợp đồng & tạo lệnh tái lập
+        await BillingSafetyTests.MakeOverdue(scope, inv1.InvoiceId);
+        await BillingSafetyTests.MakeOverdue(scope, inv2.InvoiceId);
+        // Inv1 đã cắt điện. Thu tiền chỉ tạo lệnh tái lập.
         var cutoff1 = await cutoffService.ProposeCutoffAsync(new ProposeCutoffRequest(inv1.InvoiceId, "nvkd01"));
         await cutoffService.ApproveCutoffAsync(cutoff1.Id, "giamdoc");
+        await BillingSafetyTests.Waited24Hours(scope, cutoff1.Id);
         await cutoffService.ExecuteCutoffAsync(new ExecuteCutoffRequest(cutoff1.Id, "ghidien", "SEAL-C1"));
 
         // Inv2: mới duyệt cắt điện -> thu tiền tại quầy phải hủy lệnh cắt sang CancelledPaid
@@ -671,11 +676,15 @@ public sealed class Stage5WorkflowAndApiTests
 
         await using var verifyDb = await scope.ContextFactory.CreateDbContextAsync();
         var contract1 = await verifyDb.ElectricityContracts.FirstAsync(c => c.CustomerId == pe1289.CustomerId);
+        Assert.Equal(ContractStatus.SuspendedForDebt, contract1.Status);
+        var reconnect = await verifyDb.CutoffOrders.SingleAsync(o => o.OrderType == CutoffOrderType.Reconnect);
+        await cutoffService.ExecuteReconnectAsync(reconnect.Id, "ghidien");
+        await verifyDb.Entry(contract1).ReloadAsync();
         Assert.Equal(ContractStatus.Active, contract1.Status);
         Assert.True(await verifyDb.CutoffOrders.AnyAsync(o =>
             o.InvoiceId == inv1.InvoiceId &&
             o.OrderType == CutoffOrderType.Reconnect &&
-            o.Status == CutoffOrderStatus.Approved));
+            o.Status == CutoffOrderStatus.Reconnected));
 
         var order2 = await verifyDb.CutoffOrders.FirstAsync(o => o.Id == cutoff2.Id);
         Assert.Equal(CutoffOrderStatus.CancelledPaid, order2.Status);
@@ -864,11 +873,22 @@ public sealed class Stage5WorkflowAndApiTests
 
         // 3. Không cho thanh toán hộ khác qua simulate-vietqr-pay khi đang đăng nhập Customer
         var payOtherRes = await khClient.PostAsJsonAsync("/api/v1/portal/simulate-vietqr-pay", new { invoiceId = inv2.InvoiceId }, JsonOptions);
-        Assert.Equal(HttpStatusCode.BadRequest, payOtherRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Gone, payOtherRes.StatusCode);
 
-        // 4. Thanh toán online hóa đơn của chính mình -> 200 OK và hóa đơn chuyển sang Đã thu
+        // 4. Chỉ xác nhận sau khi nhận được webhook hợp lệ.
         var payOwnRes = await khClient.PostAsJsonAsync("/api/v1/portal/simulate-vietqr-pay", new { invoiceId = inv1.InvoiceId }, JsonOptions);
-        Assert.Equal(HttpStatusCode.OK, payOwnRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Gone, payOwnRes.StatusCode);
+        Assert.False((await invoiceService.GetDetailAsync(inv1.InvoiceId))!.IsPaid);
+        Assert.False((await khClient.GetAsync($"/api/v1/invoices/{inv2.InvoiceId}/xml")).IsSuccessStatusCode);
+        Assert.True((await khClient.GetAsync($"/api/v1/invoices/{inv1.InvoiceId}/xml")).IsSuccessStatusCode);
+        using var bank = factory.CreateClient();
+        using var notification = new HttpRequestMessage(HttpMethod.Post, "/api/v1/payments/webhook")
+        {
+            Content = JsonContent.Create(new BankWebhookRequest(qr.BankReferenceCode, inv1.InvoiceId, qr.AmountVnd, "Bank"))
+        };
+        notification.Headers.Add("X-Signature", HmacHelper.ComputeSha256Hex(
+            $"{qr.BankReferenceCode}|{inv1.InvoiceId}|{qr.AmountVnd}", WebhookSecret));
+        Assert.Equal(HttpStatusCode.OK, (await bank.SendAsync(notification)).StatusCode);
 
         var updatedDetail = await khClient.GetFromJsonAsync<InvoiceDetailDto>($"/api/invoices/{inv1.InvoiceId}", JsonOptions);
         Assert.NotNull(updatedDetail);
@@ -1183,6 +1203,7 @@ public sealed class Stage5WorkflowAndApiTests
         var dynamicFactory = (DynamicAppDbContextFactory)scope.ContextFactory;
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
+            builder.UseSetting("Payment:WebhookSecret", WebhookSecret);
             if (!string.IsNullOrWhiteSpace(sePayWebhookKey))
             {
                 builder.UseSetting("SePay:WebhookApiKey", sePayWebhookKey);

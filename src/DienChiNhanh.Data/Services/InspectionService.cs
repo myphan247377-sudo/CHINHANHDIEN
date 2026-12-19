@@ -37,6 +37,11 @@ public sealed class InspectionService
             .FirstOrDefaultAsync(m => m.Id == request.MeterId, cancellationToken)
             ?? throw new DomainValidationException("Không tìm thấy công tơ được chọn.", "MeterId");
 
+        if (!meter.IsActive || !meter.Customer.IsActive)
+            throw new DomainValidationException("Công tơ hoặc khách hàng đã ngừng hoạt động.");
+        if (request.NewIndexCd.HasValue != request.NewIndexTd.HasValue)
+            throw new DomainValidationException("Phải nhập cả chỉ số cao điểm và thấp điểm.");
+
         var period = await db.BillingPeriods
             .FirstOrDefaultAsync(p => p.Year == request.Year && p.Month == request.Month, cancellationToken);
 
@@ -444,6 +449,11 @@ public sealed class InspectionService
 
             reading.NewIndex = request.ConfirmedNewIndex.Value;
             reading.IsRollover = rollover;
+            if (reading.NewIndexCd is int cd && reading.NewIndexTd is int td)
+            {
+                recalc += TariffCalculator.CalculateConsumption(reading.OldIndexCd ?? 0, cd, reading.Meter.DialDigits, reading.Meter.Multiplier, rollover)
+                        + TariffCalculator.CalculateConsumption(reading.OldIndexTd ?? 0, td, reading.Meter.DialDigits, reading.Meter.Multiplier, rollover);
+            }
             reading.ConsumptionKwh = recalc;
         }
 

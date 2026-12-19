@@ -41,7 +41,7 @@ import {
   ToastItem,
   UserRole,
   VoltageLevel,
-  WebhookProcessResult,
+  SePayVerifyResultDto,
 } from '../lib/types';
 import { PeriodPicker } from '../components/PeriodPicker';
 import { ContractExportModal } from '../components/ContractExportModal';
@@ -359,10 +359,10 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
     }
   };
 
-  const handleSimulateVietQr = async (invoiceId: number) => {
+  const handleVerifyVietQr = async (invoiceId: number) => {
     try {
-      const res = await invoke<WebhookProcessResult>('payments.simulateVietQr', { invoiceId });
-      onToast({ kind: res.statusCode === 200 ? 'success' : 'error', message: res.message });
+      const res = await invoke<SePayVerifyResultDto>('payments.verifySePay', { invoiceId });
+      onToast({ kind: res.paid ? 'success' : 'info', message: res.message });
       setActiveQr(null);
       await loadInvoicesData();
     } catch (err) {
@@ -1033,10 +1033,10 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => void handleSimulateVietQr(activeQr.invoiceId)}
+                  onClick={() => void handleVerifyVietQr(activeQr.invoiceId)}
                   className="h-8 px-3 rounded-lg bg-[var(--success)] text-white text-[12px] font-semibold cursor-pointer"
                 >
-                  Giả lập Bank Webhook gạch nợ 200 OK
+                  Kiểm tra giao dịch SePay
                 </button>
                 <button
                   type="button"
@@ -1088,6 +1088,17 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
                           >
                             <FileCode2 className="w-3 h-3" /> XML
                           </button>
+                          {!inv.isPaid && canBillingOps && (
+                            <button type="button" className="h-7 px-2 border rounded-md text-[11px]"
+                              onClick={async () => {
+                                try {
+                                  await invoke('cutoffs.propose', { invoiceId: inv.invoiceId });
+                                  onToast({ kind: 'success', message: 'Đã gửi đề xuất ngừng cấp điện để duyệt.' });
+                                } catch (err) {
+                                  onToast({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
+                                }
+                              }}>Đề xuất ngừng cấp</button>
+                          )}
                           {!inv.isPaid && (
                             <button
                               type="button"
@@ -1165,7 +1176,7 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
                       </td>
                       <td className="py-2 px-2 font-mono">{o.status}</td>
                       <td className="py-2 px-2 text-right space-x-1">
-                        {o.status === 'Proposed' && canApproveDirector && (
+                        {o.orderType === 'Cutoff' && o.status === 'Proposed' && canApproveDirector && (
                           <button
                             type="button"
                             onClick={() => void handleCutoffAction('cutoffs.approve', o.id)}
@@ -1174,7 +1185,7 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
                             GĐ Duyệt
                           </button>
                         )}
-                        {o.status === 'Approved' && canMeterOps && (
+                        {o.orderType === 'Cutoff' && o.status === 'Notified24h' && canMeterOps && (
                           <>
                             <input
                               placeholder="Mã niêm"
@@ -1184,6 +1195,8 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
                             />
                             <button
                               type="button"
+                              disabled={!o.approvedAt || Date.now() - Date.parse(o.approvedAt) < 86400000 || !sealInputs[o.id]?.trim()}
+                              title="Chỉ cắt sau 24 giờ thông báo và có mã niêm"
                               onClick={() => void handleCutoffAction('cutoffs.execute', o.id)}
                               className="h-6 px-2 rounded bg-[var(--danger)] text-white text-[11px] cursor-pointer"
                             >
@@ -1191,7 +1204,7 @@ export const Stage5OperationsView: React.FC<Stage5OperationsViewProps> = ({ user
                             </button>
                           </>
                         )}
-                        {o.status === 'Executed' && canMeterOps && (
+                        {o.orderType === 'Reconnect' && o.status === 'Approved' && canMeterOps && (
                           <button
                             type="button"
                             onClick={() => void handleCutoffAction('cutoffs.reconnect', o.id)}

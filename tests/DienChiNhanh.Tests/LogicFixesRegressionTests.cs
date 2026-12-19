@@ -176,14 +176,17 @@ public sealed class LogicFixesRegressionTests
         var draftId = Assert.Single(draftBatch.InvoiceIds);
 
         await using var factory = CreateApiFactory(scope);
-        using var anon = factory.CreateClient();
+        using var owner = factory.CreateClient();
+        var login = await owner.PostAsJsonAsync("/api/auth/login", new { username = "khachhang", password = "123456" });
+        var session = await login.Content.ReadFromJsonAsync<JsonElement>();
+        owner.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", session.GetProperty("token").GetString());
 
         var portalDraft = await portalService.GetOverviewAsync("PE01001289");
         Assert.NotNull(portalDraft);
         Assert.Null(portalDraft!.LatestInvoice);
         Assert.Empty(portalDraft.History);
 
-        var lookupDraftRes = await anon.GetAsync("/api/public/lookup?customerCode=PE01001289");
+        var lookupDraftRes = await owner.GetAsync("/api/public/lookup?customerCode=PE01001289");
         Assert.Equal(HttpStatusCode.NotFound, lookupDraftRes.StatusCode);
 
         // Giả lập CQT lỗi (CHO_CAP_MA / PendingTaxCode) -> vẫn chưa được hiển thị công khai cho khách hàng
@@ -191,14 +194,14 @@ public sealed class LogicFixesRegressionTests
 
         var portalPending = await portalService.GetOverviewAsync("PE01001289");
         Assert.Null(portalPending!.LatestInvoice);
-        Assert.Equal(HttpStatusCode.NotFound, (await anon.GetAsync("/api/public/lookup?customerCode=PE01001289")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync("/api/public/lookup?customerCode=PE01001289")).StatusCode);
 
         // Retry cấp mã CQT thành công -> hiển thị hóa đơn gốc
         await einvoiceService.RetryPendingTaxCodesAsync(2026, 11);
         var portalPublished = await portalService.GetOverviewAsync("PE01001289");
         Assert.NotNull(portalPublished!.LatestInvoice);
         Assert.Equal(InvoiceStatus.Unpaid, portalPublished.LatestInvoice!.InvoiceStatus);
-        Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync("/api/public/lookup?customerCode=PE01001289")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/api/public/lookup?customerCode=PE01001289")).StatusCode);
 
         // Lập hóa đơn thay thế -> hóa đơn gốc bị Adjusted không hiển thị, chỉ hiển thị hóa đơn thay thế
         var replacement = await einvoiceService.CreateAdjustmentInvoiceAsync(new CreateAdjustmentInvoiceRequest(
@@ -212,7 +215,7 @@ public sealed class LogicFixesRegressionTests
         Assert.NotNull(portalAfterReplace!.LatestInvoice);
         Assert.Equal(replacement.InvoiceNumber, portalAfterReplace.LatestInvoice!.InvoiceNumber);
 
-        var lookupReplace = await anon.GetFromJsonAsync<JsonElement>("/api/public/lookup?customerCode=PE01001289", JsonOptions);
+        var lookupReplace = await owner.GetFromJsonAsync<JsonElement>("/api/public/lookup?customerCode=PE01001289", JsonOptions);
         Assert.Equal(replacement.InvoiceNumber, lookupReplace.GetProperty("invoiceNumber").GetString());
     }
 

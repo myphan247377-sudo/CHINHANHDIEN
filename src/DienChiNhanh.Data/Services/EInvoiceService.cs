@@ -28,6 +28,11 @@ public sealed class EInvoiceService
         PeriodHelper.ValidatePeriod(request.Year, request.Month);
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
 
+        if (request.SurchargeVnd < 0 || request.RefundVnd < 0 ||
+            decimal.Truncate(request.SurchargeVnd) != request.SurchargeVnd || decimal.Truncate(request.RefundVnd) != request.RefundVnd)
+            throw new DomainValidationException("Truy thu và thoái hoàn phải là số đồng nguyên không âm.");
+
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         var period = await db.BillingPeriods
             .FirstOrDefaultAsync(p => p.Year == request.Year && p.Month == request.Month, cancellationToken);
         if (period is null)
@@ -53,26 +58,10 @@ public sealed class EInvoiceService
                 .ToList();
         }
 
-        var periodFrom = period.FromDate ?? new DateOnly(request.Year, request.Month, 1);
-        var periodTo = period.ToDate ?? periodFrom.AddMonths(1).AddDays(-1);
-
-        var allTariffs = await db.TariffVersions
-            .AsNoTracking()
-            .Include(v => v.Tiers)
-                .ThenInclude(t => t.TariffGroup)
-            .Where(v => v.EffectiveFrom <= periodTo)
-            .OrderBy(v => v.EffectiveFrom)
-            .ToListAsync(cancellationToken);
-
-        var groupsMap = await db.TariffGroups
-            .AsNoTracking()
-            .ToDictionaryAsync(g => g.Code, cancellationToken);
-
-        var existingOriginalMeterIds = await db.Invoices
-            .AsNoTracking()
+        var billing = await PeriodBilling.LoadAsync(db, period, cancellationToken);
+        var originals = await db.Invoices.Include(i => i.Lines)
             .Where(i => i.BillingPeriodId == period.Id && i.InvoiceKind == InvoiceKind.Original)
-            .Select(i => i.MeterId)
-            .ToHashSetAsync(cancellationToken);
+            .ToDictionaryAsync(i => i.MeterId, cancellationToken);
 
         var createdCount = 0;
         var skippedCount = 0;
@@ -84,7 +73,7 @@ public sealed class EInvoiceService
 
         foreach (var r in readings)
         {
-            if (existingOriginalMeterIds.Contains(r.MeterId))
+            if (originals.TryGetValue(r.MeterId, out var previous) && previous.InvoiceStatus != InvoiceStatus.Draft)
             {
                 skippedCount++;
                 continue;
@@ -99,75 +88,15 @@ public sealed class EInvoiceService
 
             var contract = r.Meter.Contract;
             var householdCount = contract?.HouseholdCount ?? 1;
-            var voltage = contract?.VoltageLevel ?? VoltageLevel.Low;
-            var purposes = contract?.Purposes.ToList() ?? [];
-
-            if (purposes.Count == 0)
-            {
-                var fallbackCode = r.Meter.Customer.CustomerType == CustomerType.Business ? "KD_KHAC" : "SH";
-                var fallbackGroup = groupsMap[fallbackCode];
-                purposes.Add(new ContractPurpose
-                {
-                    TariffGroupId = fallbackGroup.Id,
-                    TariffGroup = fallbackGroup,
-                    Percentage = 100m
-                });
-            }
-
-            var tariffSegments = BuildTariffSegments(
-                allTariffs,
-                r.Meter.Customer.CustomerType,
-                purposes,
-                voltage,
-                r,
-                periodFrom,
-                periodTo,
-                out var primaryTariffVersion);
-
-            if (primaryTariffVersion is null || tariffSegments.Count == 0)
-            {
-                skippedCount++;
-                warnings.Add($"Hộ {r.Meter.Customer.Code}: Chưa có biểu giá hiệu lực cho kỳ {PeriodHelper.FormatPeriod(request.Year, request.Month)}.");
-                continue;
-            }
-
-            var meterSeg = new MeterReadingSegment(
-                OldIndex: r.OldIndex,
-                NewIndex: r.NewIndex,
-                DialDigits: r.Meter.DialDigits,
-                Multiplier: r.Meter.Multiplier,
-                IsRollover: r.IsRollover);
-
-            // Nếu có cộng dồn đổi công tơ hoặc 3 giá đã tính sẵn trên ConsumptionKwh, dùng AdvancedBillingRequest chuẩn
-            var calc = r.CarryoverKwh > 0 && !(r.NewIndexCd.HasValue && r.NewIndexTd.HasValue)
-                ? TariffCalculator.CalculateAdvanced(new AdvancedBillingRequest(
-                    MeterSegments:
-                    [
-                        new MeterReadingSegment(0, r.CarryoverKwh),
-                        meterSeg
-                    ],
-                    TariffSegments: tariffSegments,
-                    HouseholdCount: householdCount,
-                    SurchargeVnd: request.SurchargeVnd,
-                    RefundVnd: request.RefundVnd))
-                : TariffCalculator.CalculateAdvanced(new AdvancedBillingRequest(
-                    MeterSegments:
-                    [
-                        r.NewIndexCd.HasValue && r.NewIndexTd.HasValue
-                            ? new MeterReadingSegment(0, r.ConsumptionKwh)
-                            : meterSeg
-                    ],
-                    TariffSegments: tariffSegments,
-                    HouseholdCount: householdCount,
-                    SurchargeVnd: request.SurchargeVnd,
-                    RefundVnd: request.RefundVnd));
-
+            var (primaryTariffVersion, calc) = billing.Calculate(r, request.SurchargeVnd, request.RefundVnd);
             var electricitySubtotal = calc.Lines.Sum(l => l.LineAmountVnd);
             var surcharge = (long)Math.Round(request.SurchargeVnd, 0, MidpointRounding.AwayFromZero);
             var refund = (long)Math.Round(request.RefundVnd, 0, MidpointRounding.AwayFromZero);
-            var totalVnd = electricitySubtotal + surcharge - refund + calc.VatAmountVnd;
+            if (refund > electricitySubtotal + surcharge)
+                throw new DomainValidationException("Thoái hoàn vượt quá số phải thu.");
+            var totalVnd = calc.TotalVnd;
 
-            nextSeq++;
+            if (previous is null) nextSeq++;
             var invoiceNumber = $"HD-{request.Year:0000}{request.Month:00}-{nextSeq:0000}";
             var now = DateTime.Now;
 
@@ -216,15 +145,25 @@ public sealed class EInvoiceService
                 }).ToList()
             };
 
-            db.Invoices.Add(invoice);
+            if (previous is null)
+            {
+                db.Invoices.Add(invoice);
+                createdCount++;
+            }
+            else
+            {
+                invoice.Id = previous.Id;
+                invoice.InvoiceNumber = previous.InvoiceNumber;
+                db.Entry(previous).CurrentValues.SetValues(invoice);
+                db.InvoiceLines.RemoveRange(previous.Lines);
+                previous.Lines = invoice.Lines;
+            }
             await db.SaveChangesAsync(cancellationToken);
-
-            existingOriginalMeterIds.Add(r.MeterId);
-            createdCount++;
             totalDraftVnd += totalVnd;
             invoiceIds.Add(invoice.Id);
         }
 
+        await tx.CommitAsync(cancellationToken);
         return new DraftBillingResultDto(createdCount, skippedCount, totalDraftVnd, invoiceIds, warnings);
     }
 
@@ -235,6 +174,7 @@ public sealed class EInvoiceService
         PeriodHelper.ValidatePeriod(request.Year, request.Month);
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
 
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         var query = db.Invoices
             .Include(i => i.Lines)
             .Include(i => i.MeterReading)
@@ -263,6 +203,11 @@ public sealed class EInvoiceService
             var inv = candidates[idx];
             var oneBasedIndex = idx + 1;
             var now = DateTime.UtcNow;
+
+            if (inv.MeterReading.ApprovalStatus == ReadingApprovalStatus.AnomalyWarning ||
+                inv.MeterReading.NewIndex != inv.NewIndex || inv.MeterReading.ConsumptionKwh != inv.ConsumptionKwh ||
+                (inv.InvoiceStatus == InvoiceStatus.Draft && inv.MeterReading.UpdatedAt > inv.IssuedAt.ToUniversalTime()))
+                throw new DomainValidationException("Chỉ số đã thay đổi hoặc cần phúc tra. Hãy tính lại hóa đơn nháp.");
 
             inv.SignedAt = now;
 
@@ -311,6 +256,7 @@ public sealed class EInvoiceService
             taxCodes.Add(maCqt);
         }
 
+        await tx.CommitAsync(cancellationToken);
         return new PublishEInvoicesResultDto(publishedCount, pendingCount, totalPublishedVnd, taxCodes, errors);
     }
 
@@ -342,7 +288,7 @@ public sealed class EInvoiceService
         CreateAdjustmentInvoiceRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.Kind == InvoiceKind.Original)
+        if (request.Kind is not (InvoiceKind.Adjustment or InvoiceKind.Replacement))
         {
             throw new DomainValidationException("Loại hóa đơn phải là Điều chỉnh hoặc Thay thế.", "Kind");
         }
@@ -353,32 +299,43 @@ public sealed class EInvoiceService
         }
 
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
 
         try
         {
             var original = await db.Invoices
+                .Include(i => i.Payment)
+                .Include(i => i.CutoffOrders)
                 .Include(i => i.Lines)
                 .FirstOrDefaultAsync(i => i.Id == request.OriginalInvoiceId, cancellationToken)
                 ?? throw new DomainValidationException("Không tìm thấy hóa đơn gốc cần điều chỉnh.");
 
-            if (original.InvoiceStatus == InvoiceStatus.Draft || original.InvoiceStatus == InvoiceStatus.Adjusted)
+            if (original.InvoiceStatus is not (InvoiceStatus.Unpaid or InvoiceStatus.Overdue or InvoiceStatus.Paid))
             {
                 throw new DomainValidationException(
                     $"Không thể điều chỉnh/thay thế hóa đơn ở trạng thái {original.InvoiceStatus}.",
                     "InvoiceStatus");
             }
 
-            original.InvoiceStatus = InvoiceStatus.Adjusted;
+            if (request.SurchargeVnd < 0 || request.RefundVnd < 0)
+                throw new DomainValidationException("Truy thu và thoái hoàn không được âm.");
 
-            var baseSubtotal = request.Kind == InvoiceKind.Replacement ? original.SubtotalVnd : 0L;
-            var newSubtotal = baseSubtotal;
-            var netBeforeTax = newSubtotal + request.SurchargeVnd - request.RefundVnd;
-            var newVat = (long)Math.Round(Math.Max(0m, netBeforeTax * original.VatBasisPoints / 10000m), 0, MidpointRounding.AwayFromZero);
-            var newTotal = newSubtotal + request.SurchargeVnd - request.RefundVnd + newVat;
+            var collected = original.Payment;
+            var additional = collected != null && request.Kind == InvoiceKind.Adjustment;
+            var newSubtotal = additional ? 0 : original.SubtotalVnd;
+            var surcharge = checked((additional ? 0 : original.SurchargeVnd) + request.SurchargeVnd);
+            var refund = checked((additional ? 0 : original.RefundVnd) + request.RefundVnd);
+            var netBeforeTax = checked(newSubtotal + surcharge - refund);
+            if (netBeforeTax < 0 || (additional && netBeforeTax == 0))
+                throw new DomainValidationException("Không thể tạo khoản nợ âm hoặc tự hoàn khoản đã thu.");
+            var newVat = (long)Math.Round(netBeforeTax * (decimal)original.VatBasisPoints / 10000m, MidpointRounding.AwayFromZero);
+            var newTotal = checked(netBeforeTax + newVat);
+            if (!additional && collected != null && collected.AmountVnd != newTotal)
+                throw new DomainValidationException("Thay thế hóa đơn đã thu phải giữ nguyên số tiền. Hãy lập điều chỉnh riêng.");
+            if (!additional) original.InvoiceStatus = InvoiceStatus.Adjusted;
 
             var prefix = request.Kind == InvoiceKind.Adjustment ? "DC" : "TT";
-            var newNumber = $"{original.InvoiceNumber}-{prefix}-{DateTime.UtcNow:HHmmss}";
+            var newNumber = $"{prefix}-{original.Id}-{DateTime.UtcNow:yyyyMMddHHmmssfff}";
             var now = DateTime.Now;
 
             var adjusted = new Invoice
@@ -393,7 +350,7 @@ public sealed class EInvoiceService
                 OriginalInvoiceId = original.Id,
                 SeriesSymbol = original.SeriesSymbol,
                 DueDate = DateOnly.FromDateTime(now.AddDays(15)),
-                InvoiceStatus = InvoiceStatus.Unpaid,
+                InvoiceStatus = additional || collected == null ? InvoiceStatus.Unpaid : InvoiceStatus.Paid,
                 CustomerCodeSnapshot = original.CustomerCodeSnapshot,
                 CustomerNameSnapshot = original.CustomerNameSnapshot,
                 CustomerAddressSnapshot = original.CustomerAddressSnapshot,
@@ -406,10 +363,10 @@ public sealed class EInvoiceService
                 OldIndex = original.OldIndex,
                 NewIndex = original.NewIndex,
                 CarryoverKwh = original.CarryoverKwh,
-                ConsumptionKwh = original.ConsumptionKwh,
+                ConsumptionKwh = additional ? 0 : original.ConsumptionKwh,
                 SubtotalVnd = newSubtotal,
-                SurchargeVnd = request.SurchargeVnd,
-                RefundVnd = request.RefundVnd,
+                SurchargeVnd = surcharge,
+                RefundVnd = refund,
                 VatBasisPoints = original.VatBasisPoints,
                 VatAmountVnd = newVat,
                 TotalVnd = newTotal,
@@ -423,7 +380,7 @@ public sealed class EInvoiceService
                         TierDescription = $"{(request.Kind == InvoiceKind.Adjustment ? "Điều chỉnh" : "Thay thế")} HĐ {original.InvoiceNumber}: {request.Reason.Trim()}",
                         FromKwh = 1,
                         ToKwh = null,
-                        Kwh = original.ConsumptionKwh,
+                        Kwh = additional ? 0 : original.ConsumptionKwh,
                         UnitPriceVnd = 0,
                         UnitPriceDecimal = 0,
                         LineAmountVnd = newSubtotal
@@ -435,41 +392,25 @@ public sealed class EInvoiceService
             adjusted.XmlPayload = BuildInvoiceXml(adjusted);
 
             db.Invoices.Add(adjusted);
+            if (!additional)
+            {
+                if (collected != null) collected.Invoice = adjusted;
+                foreach (var order in original.CutoffOrders.Where(o => o.Status is
+                    CutoffOrderStatus.Proposed or CutoffOrderStatus.Approved or CutoffOrderStatus.Notified24h))
+                {
+                    order.Invoice = adjusted;
+                    if (order.OrderType == CutoffOrderType.Cutoff)
+                    {
+                        order.Status = CutoffOrderStatus.Proposed;
+                        order.ApprovedAt = null;
+                        order.ApprovedBy = string.Empty;
+                    }
+                }
+            }
             await db.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
 
-            return new InvoiceDetailDto(
-                InvoiceId: adjusted.Id,
-                InvoiceNumber: adjusted.InvoiceNumber,
-                MeterReadingId: adjusted.MeterReadingId,
-                MeterId: adjusted.MeterId,
-                PeriodYear: adjusted.PeriodYear,
-                PeriodMonth: adjusted.PeriodMonth,
-                CustomerCodeSnapshot: adjusted.CustomerCodeSnapshot,
-                CustomerNameSnapshot: adjusted.CustomerNameSnapshot,
-                CustomerAddressSnapshot: adjusted.CustomerAddressSnapshot,
-                MeterSerialSnapshot: adjusted.MeterSerialSnapshot,
-                TariffSourceSnapshot: adjusted.TariffSourceSnapshot,
-                OldIndex: adjusted.OldIndex,
-                NewIndex: adjusted.NewIndex,
-                ConsumptionKwh: adjusted.ConsumptionKwh,
-                SubtotalVnd: adjusted.SubtotalVnd,
-                VatBasisPoints: adjusted.VatBasisPoints,
-                VatAmountVnd: adjusted.VatAmountVnd,
-                TotalVnd: adjusted.TotalVnd,
-                IssuedAt: adjusted.IssuedAt,
-                IsPaid: false,
-                PaidAt: null,
-                PaidAmountVnd: null,
-                Lines: adjusted.Lines.Select(l => new InvoiceLineDetailDto(
-                    l.TierOrder, l.TierDescription, l.FromKwh, l.ToKwh, l.Kwh, l.UnitPriceVnd, l.LineAmountVnd)).ToList(),
-                CarryoverKwh: adjusted.CarryoverKwh,
-                CustomerTypeSnapshot: adjusted.CustomerTypeSnapshot,
-                InvoiceSeries: adjusted.SeriesSymbol,
-                TaxAuthorityCode: adjusted.TaxAuthorityCode,
-                DueDate: adjusted.DueDate,
-                InvoiceStatus: adjusted.InvoiceStatus,
-                SignedAt: adjusted.SignedAt);
+            return InvoiceService.MapDetail(adjusted, adjusted.Payment);
         }
         catch
         {
@@ -548,140 +489,6 @@ public sealed class EInvoiceService
           </div>
         </body></html>
         """;
-    }
-
-    private static List<TariffPeriodSegment> BuildTariffSegments(
-        IReadOnlyList<TariffVersion> allTariffs,
-        CustomerType fallbackCustomerType,
-        List<ContractPurpose> purposes,
-        VoltageLevel voltage,
-        MeterReading reading,
-        DateOnly periodFrom,
-        DateOnly periodTo,
-        out TariffVersion? primaryTariff)
-    {
-        var baseVersion = allTariffs
-            .Where(v => v.EffectiveFrom <= periodFrom)
-            .OrderByDescending(v => v.CustomerType == fallbackCustomerType ? 1 : 0)
-            .ThenByDescending(v => v.EffectiveFrom)
-            .FirstOrDefault();
-
-        var midChanges = baseVersion is null
-            ? []
-            : allTariffs
-                .Where(v => v.CustomerType == baseVersion.CustomerType &&
-                            v.EffectiveFrom > periodFrom &&
-                            v.EffectiveFrom <= periodTo)
-                .GroupBy(v => v.EffectiveFrom)
-                .OrderBy(g => g.Key)
-                .Select(g => g.OrderByDescending(v => v.Id).First())
-                .ToList();
-
-        var selectedVersions = new List<(TariffVersion Version, DateOnly From, DateOnly To)>();
-        if (baseVersion is not null)
-        {
-            var curFrom = periodFrom;
-            var curVer = baseVersion;
-            foreach (var nextVer in midChanges)
-            {
-                selectedVersions.Add((curVer, curFrom, nextVer.EffectiveFrom.AddDays(-1)));
-                curFrom = nextVer.EffectiveFrom;
-                curVer = nextVer;
-            }
-            selectedVersions.Add((curVer, curFrom, periodTo));
-        }
-
-        primaryTariff = selectedVersions.LastOrDefault().Version;
-        if (primaryTariff is null)
-        {
-            return [];
-        }
-
-        var segments = new List<TariffPeriodSegment>();
-        foreach (var (ver, segFrom, segTo) in selectedVersions)
-        {
-            var allocations = new List<PurposeTariffAllocation>();
-            foreach (var p in purposes)
-            {
-                var grp = p.TariffGroup;
-                var groupTiers = ver.Tiers.Where(t => t.TariffGroupId == p.TariffGroupId).ToList();
-                if (groupTiers.Count == 0)
-                {
-                    groupTiers = ver.Tiers.ToList();
-                }
-
-                if (grp.PricingMode == TariffPricingMode.Tiered)
-                {
-                    var prevUpper = 0;
-                    var ruleList = new List<TierRuleSpec>();
-                    foreach (var t in groupTiers.OrderBy(x => x.TierOrder))
-                    {
-                        int? quota = t.UpperBoundKwh.HasValue ? t.UpperBoundKwh.Value - prevUpper : null;
-                        ruleList.Add(new TierRuleSpec(
-                            t.TierOrder,
-                            quota,
-                            t.UnitPriceDecimal > 0 ? t.UnitPriceDecimal : t.UnitPriceVnd,
-                            $"Bậc {t.TierOrder} ({ver.DecisionNumber})"));
-                        if (t.UpperBoundKwh.HasValue) prevUpper = t.UpperBoundKwh.Value;
-                    }
-
-                    allocations.Add(new PurposeTariffAllocation(
-                        grp.Code, grp.Name, TariffPricingMode.Tiered, p.Percentage, Tiers: ruleList));
-                }
-                else if (grp.PricingMode == TariffPricingMode.ThreeTimeSlot)
-                {
-                    var byVoltage = groupTiers.Where(t => t.VoltageLevel == voltage).ToList();
-                    if (byVoltage.Count == 0) byVoltage = groupTiers;
-
-                    decimal GetPrice(TariffTimeSlot slot)
-                    {
-                        var found = byVoltage.FirstOrDefault(t => t.TimeSlot == slot) ?? byVoltage.FirstOrDefault();
-                        return found is null ? 0m : (found.UnitPriceDecimal > 0 ? found.UnitPriceDecimal : found.UnitPriceVnd);
-                    }
-
-                    ThreeTimeSlotUsage? usage = null;
-                    if (reading.NewIndexCd.HasValue && reading.NewIndexTd.HasValue)
-                    {
-                        var dialDigits = reading.Meter?.DialDigits ?? 5;
-                        var multiplier = reading.Meter?.Multiplier ?? 1.0m;
-                        var bt = TariffCalculator.CalculateConsumption(
-                            reading.OldIndex, reading.NewIndex, dialDigits, multiplier, reading.IsRollover);
-                        var cd = TariffCalculator.CalculateConsumption(
-                            reading.OldIndexCd ?? 0, reading.NewIndexCd.Value, dialDigits, multiplier, reading.IsRollover);
-                        var td = TariffCalculator.CalculateConsumption(
-                            reading.OldIndexTd ?? 0, reading.NewIndexTd.Value, dialDigits, multiplier, reading.IsRollover);
-                        usage = new ThreeTimeSlotUsage(bt, td, cd);
-                    }
-
-                    allocations.Add(new PurposeTariffAllocation(
-                        grp.Code,
-                        grp.Name,
-                        TariffPricingMode.ThreeTimeSlot,
-                        p.Percentage,
-                        NormalPrice: GetPrice(TariffTimeSlot.Normal),
-                        OffPeakPrice: GetPrice(TariffTimeSlot.OffPeak),
-                        PeakPrice: GetPrice(TariffTimeSlot.Peak),
-                        TimeSlotUsage: usage));
-                }
-                else
-                {
-                    var flat = groupTiers.FirstOrDefault();
-                    var price = flat is null ? 0m : (flat.UnitPriceDecimal > 0 ? flat.UnitPriceDecimal : flat.UnitPriceVnd);
-                    allocations.Add(new PurposeTariffAllocation(
-                        grp.Code, grp.Name, TariffPricingMode.Flat, p.Percentage, FlatPrice: price));
-                }
-            }
-
-            segments.Add(new TariffPeriodSegment(
-                DecisionNumber: string.IsNullOrWhiteSpace(ver.DecisionNumber) ? ver.SourceLabel : ver.DecisionNumber,
-                FromDate: segFrom,
-                ToDate: segTo,
-                StandardMonthDays: DateTime.DaysInMonth(segFrom.Year, segFrom.Month),
-                VatPercent: ver.VatBasisPoints / 100m,
-                Allocations: allocations));
-        }
-
-        return segments;
     }
 
     private static string BuildInvoiceXml(Invoice inv)

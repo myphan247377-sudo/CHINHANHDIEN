@@ -6,7 +6,7 @@ namespace DienChiNhanh.Api.Hubs;
 /// <summary>
 /// Kênh đẩy sự kiện thời gian thực tới các máy trạm đang mở khi dữ liệu nghiệp vụ thay đổi.
 /// </summary>
-[Authorize]
+[Authorize(Policy = "InternalStaff")]
 public sealed class BranchHub : Hub
 {
 }

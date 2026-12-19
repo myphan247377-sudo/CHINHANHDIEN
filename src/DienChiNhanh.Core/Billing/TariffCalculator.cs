@@ -436,7 +436,7 @@ public static class TariffCalculator
             }
 
             var pctSum = seg.Allocations.Sum(a => a.Percentage);
-            if (pctSum != 100m)
+            if (pctSum != 100m || seg.Allocations.Any(a => a.Percentage <= 0m))
             {
                 throw new DomainValidationException(
                     $"Tổng tỷ lệ phần trăm các mục đích sử dụng phải bằng 100% (hiện tại: {pctSum:0.##}%).",
@@ -446,6 +446,19 @@ public static class TariffCalculator
 
         var totalPeriodDays = request.TariffSegments.Sum(s => (s.ToDate.DayNumber - s.FromDate.DayNumber) + 1);
         var remainingPeriodKwh = totalKwh;
+        // Các thanh ghi đo cho toàn kỳ. Chia phần còn lại để tổng mỗi khung giờ
+        // vẫn đúng sau làm tròn, kể cả khi có cả mục đích giá phẳng.
+        var usage = request.TariffSegments.SelectMany(s => s.Allocations)
+            .Select(a => a.TimeSlotUsage).FirstOrDefault(u => u != null);
+        var remainingNormal = usage?.NormalKwh ?? 0;
+        var remainingLow = usage?.OffPeakKwh ?? 0;
+        var unallocated = totalKwh;
+        if (usage != null && (remainingNormal < 0 || remainingLow < 0 || usage.PeakKwh < 0 ||
+            (long)remainingNormal + remainingLow + usage.PeakKwh != totalKwh))
+            throw new DomainValidationException("Tổng ba khung giờ không khớp sản lượng công tơ.");
+
+        static int Share(int part, int count, int total) => total == 0 ? 0 :
+            (int)Math.Round((decimal)part * count / total, MidpointRounding.AwayFromZero);
         var allLines = new List<InvoiceLineCalculation>();
         var nextTierOrder = 1;
 
@@ -458,6 +471,7 @@ public static class TariffCalculator
             var segKwh = isLastSeg
                 ? remainingPeriodKwh
                 : (int)Math.Round(totalKwh * (decimal)segDays / totalPeriodDays, 0, MidpointRounding.AwayFromZero);
+            segKwh = Math.Min(segKwh, remainingPeriodKwh);
             remainingPeriodKwh -= segKwh;
 
             var dayRatio = (decimal)segDays / seg.StandardMonthDays;
@@ -473,8 +487,14 @@ public static class TariffCalculator
                 var purposeKwh = isLastPurpose
                     ? remainingPurposeKwh
                     : (int)Math.Round(segKwh * alloc.Percentage / 100m, 0, MidpointRounding.AwayFromZero);
+                purposeKwh = Math.Min(purposeKwh, remainingPurposeKwh);
                 remainingPurposeKwh -= purposeKwh;
 
+                var normal = Share(remainingNormal, purposeKwh, unallocated);
+                var low = Share(remainingLow, purposeKwh - normal, unallocated - remainingNormal);
+                remainingNormal -= normal;
+                remainingLow -= low;
+                unallocated -= purposeKwh;
                 var combinedPrefix = BuildPrefix(segPrefix, seg.Allocations.Count > 1 ? $"{alloc.PurposeName} ({alloc.Percentage:0.##}%)" : null);
 
                 IReadOnlyList<InvoiceLineCalculation> subLines = alloc.PricingMode switch
@@ -489,9 +509,7 @@ public static class TariffCalculator
 
                     TariffPricingMode.ThreeTimeSlot => alloc.TimeSlotUsage is not null
                         ? BuildThreeSlotLines(
-                            alloc.TimeSlotUsage.NormalKwh,
-                            alloc.TimeSlotUsage.OffPeakKwh,
-                            alloc.TimeSlotUsage.PeakKwh,
+                            normal, low, purposeKwh - normal - low,
                             alloc.NormalPrice ?? 0m,
                             alloc.OffPeakPrice ?? 0m,
                             alloc.PeakPrice ?? 0m,
@@ -515,6 +533,8 @@ public static class TariffCalculator
             }
         }
 
+        if (allLines.Sum(l => l.Kwh) != totalKwh)
+            throw new DomainValidationException("Biểu giá không bao phủ hết sản lượng trong kỳ.");
         var lastSegment = request.TariffSegments[^1];
         var electricityTotal = allLines.Sum(l => (decimal)l.LineAmountVnd);
         var subtotalDecimal = Math.Max(0m, electricityTotal + request.SurchargeVnd - request.RefundVnd);

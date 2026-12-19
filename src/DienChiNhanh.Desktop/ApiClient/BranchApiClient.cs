@@ -106,7 +106,7 @@ public sealed class BranchApiClient : IDisposable, IAsyncDisposable
             cancellationToken);
 
         _jwtToken = loginRes.Token;
-        await ConnectSignalRAsync(cancellationToken);
+        if (loginRes.User.Role != UserRole.Customer) await ConnectSignalRAsync(cancellationToken);
         return loginRes.User;
     }
 
@@ -315,9 +315,6 @@ public sealed class BranchApiClient : IDisposable, IAsyncDisposable
 
     public Task<SePayTestConnectionResultDto> TestSePayConnectionAsync(string? apiToken = null) =>
         SendJsonAsync<SePayTestConnectionResultDto>(HttpMethod.Post, "/api/v1/sepay/test", new { apiToken });
-
-    public Task<WebhookProcessResult> SimulateVietQrPayAsync(int invoiceId) =>
-        SendJsonAsync<WebhookProcessResult>(HttpMethod.Post, "/api/v1/portal/simulate-vietqr-pay", new { invoiceId }, requireAuth: false);
 
     public Task<ReconciliationResultDto> ReconcileBankStatementAsync(IReadOnlyList<BankStatementRow> rows) =>
         SendJsonAsync<ReconciliationResultDto>(HttpMethod.Post, "/api/v1/payments/reconcile", new { rows });

@@ -20,7 +20,7 @@ public sealed class CustomerPortalService
 
     public async Task<CustomerPortalOverviewDto?> GetOverviewAsync(
         string customerCode,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, int? onlyCustomerId = null)
     {
         var code = (customerCode ?? string.Empty).Trim().ToUpperInvariant();
         if (string.IsNullOrWhiteSpace(code))
@@ -32,7 +32,7 @@ public sealed class CustomerPortalService
         var customer = await db.Customers
             .AsNoTracking()
             .Include(c => c.Contracts)
-            .FirstOrDefaultAsync(c => c.Code.ToUpper() == code, cancellationToken);
+            .FirstOrDefaultAsync(c => c.Code.ToUpper() == code && (!onlyCustomerId.HasValue || c.Id == onlyCustomerId), cancellationToken);
 
         if (customer is null)
         {
@@ -43,7 +43,7 @@ public sealed class CustomerPortalService
             .AsNoTracking()
             .Include(i => i.Lines)
             .Include(i => i.Payment)
-            .Where(i => i.CustomerCodeSnapshot.ToUpper() == code &&
+            .Where(i => i.Meter.CustomerId == customer.Id &&
                         i.InvoiceStatus != InvoiceStatus.Draft &&
                         i.InvoiceStatus != InvoiceStatus.PendingTaxCode &&
                         i.InvoiceStatus != InvoiceStatus.Adjusted)
@@ -140,11 +140,12 @@ public sealed class CustomerPortalService
         }
 
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var today = DateOnly.FromDateTime(DateTime.Today);
         var activeResidential = await db.TariffVersions
             .AsNoTracking()
             .Include(v => v.Tiers)
                 .ThenInclude(t => t.TariffGroup)
-            .Where(v => v.CustomerType == CustomerType.Household)
+            .Where(v => v.CustomerType == CustomerType.Household && v.EffectiveFrom <= today && (v.EffectiveTo == null || v.EffectiveTo >= today))
             .OrderByDescending(v => v.IsActive)
             .ThenByDescending(v => v.EffectiveFrom)
             .FirstOrDefaultAsync(cancellationToken);

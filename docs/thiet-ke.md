@@ -1,6 +1,6 @@
-# Thiết kế Kiến trúc, CSDL 21 Thực thể 3NF & Giao diện – Electricity bill ProMax (`DienChiNhanh v5.0.11`)
+# Thiết kế Kiến trúc, CSDL 21 Thực thể 3NF & Giao diện – Electricity bill ProMax (`DienChiNhanh v5.0.12`)
 
-Tài liệu thiết kế này đồng bộ kiến trúc của workspace `DienChiNhanh` (`.NET 10 LTS`, EF Core 10 Microsoft SQL Server, ASP.NET Core Web API, SignalR, React 19 + TypeScript + Tailwind CSS v4, WPF + WebView2) với thiết kế **21 thực thể 3NF, hệ thống RESTful API `/api/v1`, thuật toán tính tiền điện, xác thực SePay, xuất Hợp đồng DOCX/PDF/Điện tử, Giấy xác nhận thanh toán PDF và giao diện chuẩn báo cáo `N1.docx` (`v5.0.11`)**.
+Tài liệu thiết kế này đồng bộ kiến trúc của workspace `DienChiNhanh` (`.NET 10 LTS`, EF Core 10 Microsoft SQL Server, ASP.NET Core Web API, SignalR, React 19 + TypeScript + Tailwind CSS v4, WPF + WebView2) với thiết kế **21 thực thể 3NF, hệ thống RESTful API `/api/v1`, thuật toán tính tiền điện, xác thực SePay, xuất Hợp đồng DOCX/PDF/Điện tử, Giấy xác nhận thanh toán PDF và giao diện chuẩn báo cáo `N1.docx` (`v5.0.12`)**.
 
 ---
 
@@ -228,7 +228,7 @@ sequenceDiagram
     participant BANK as VietQR / Ngân hàng (E9)
     participant DB as SQL Server
 
-    KH->>PORTAL: Chọn hóa đơn -> Thanh toán VietQR
+    KH->>PORTAL: Đăng nhập và chọn hóa đơn của mình
     PORTAL->>PAY: POST /api/v1/payments/create-qr
     PAY->>BANK: Sinh QR động (TongThanhToan, MaThamChieuNH)
     PAY-->>PORTAL: Trả ảnh QR + nội dung CK
@@ -249,7 +249,7 @@ sequenceDiagram
 ## 4. Chỉ mục toàn vẹn & Thủ tục lưu trữ (`SQL Server`)
 
 - **Ràng buộc toàn vẹn cốt lõi:**
-  - `UX_HoaDon_Goc`: `CREATE UNIQUE INDEX UX_HoaDon_Goc ON Invoices(ContractId, BillingPeriodId) WHERE InvoiceKind = 1;`
+  - `UX_HoaDon_Goc`: `CREATE UNIQUE INDEX UX_HoaDon_Goc ON Invoices(MeterId, BillingPeriodId) WHERE InvoiceKind = 1;`
   - `UX_ThanhToan_Ref`: `CREATE UNIQUE INDEX UX_ThanhToan_Ref ON Payments(BankReferenceCode) WHERE BankReferenceCode IS NOT NULL;`
   - `CK_TongTien`: `CHECK (TotalVnd = SubtotalVnd + SurchargeVnd - RefundVnd + VatAmountVnd)`
   - `IX_HoaDon_CongNo`: Non-clustered index trên `(Status, DueDate)` kèm `TotalVnd` phục vụ quét nhắc nợ `5/10/15` ngày.
@@ -277,10 +277,10 @@ sequenceDiagram
 | `GET` | `/api/v1/invoices/{id}/pdf` | `E1*, E3, E4` | Tải / xem PDF hóa đơn điện tử kèm VietQR |
 | `POST` | `/api/v1/payments/create-qr` | `E1*, E4` | Sinh mã VietQR động cho hóa đơn cần nộp |
 | `POST` | `/api/v1/payments/webhook` | `HMAC-Bank` | Tiếp nhận Webhook gạch nợ tự động (`401` sai HMAC, `409` trùng RefId) |
-| `POST` | `/api/v1/payments/counter` | `E4` | Ghi nhận thu tiền mặt / POS tại quầy giao dịch |
-| `POST` | `/api/v1/cutoffs/issue` | `E4 -> E5` | Đề xuất & duyệt lệnh ngừng cấp điện quá hạn `>15` ngày |
+| `POST` | `/api/v1/payments/counter` | `E4` | Ghi nhận thu tiền mặt tại quầy giao dịch |
+| `POST` | `/api/v1/cutoffs/issue` | `E3 -> E5` | Đề xuất & duyệt lệnh ngừng cấp điện quá hạn `>15` ngày |
 | `GET` | `/api/v1/reports/dashboard` | `E3, E4, E5` | Số liệu KPI, doanh thu 12 tháng, tỷ lệ thu, thuế GTGT, tuổi nợ |
-| `GET` | `/api/v1/audit-logs` | `E6, E5` | Tra cứu nhật ký kiểm toán trước–sau theo User/bảng/thời gian |
+| `GET` | `/api/v1/audit-logs` | `E6` | Tra cứu nhật ký kiểm toán trước–sau theo User/bảng/thời gian |
 
 ### 5.2. Tóm tắt thuật toán `TariffCalculator` (Mục 4.6 báo cáo)
 1. **Gộp sản lượng & Quay vòng:** Duyệt các bản ghi đã duyệt của hợp đồng trong kỳ (bao gồm công tơ cũ nếu đổi giữa kỳ): `hieuCS = (csMoi >= csCu) ? (csMoi - csCu) : ((10^k - csCu) + csMoi)`; cộng `ROUND(hieuCS * HSN)`.
@@ -293,7 +293,7 @@ sequenceDiagram
 ## 6. Thiết kế Giao diện UI/UX & Mẫu Hóa đơn điện tử
 
 - **Bảng màu nhận diện EVN:** Xanh dương đậm `#0B3D91` (chủ đạo), Vàng cam năng lượng `#D97706` (cảnh báo phúc tra), Xanh ngọc `#0F766E` (hợp lệ/đã thu), Đỏ `#B91C1C` (quá hạn/cắt điện). Giữ tùy chọn chuyển đổi theme sẵn có cho người dùng Desktop.
-- **Bố cục các màn hình chính (8 mục RBAC trong WebUI `v5.0.11`):**
+- **Bố cục các màn hình chính (8 mục RBAC trong WebUI `v5.0.12`):**
   - `00. Tổng quan`: 4 thẻ KPI (Tổng KH, Sản lượng kỳ, Doanh thu, Tỷ lệ thu), biểu đồ cột nhiều kỳ, bảng cảnh báo ưu tiên (`±30%`, quá hạn `>15` ngày, đổi công tơ, mất tín hiệu AMR).
   - `01. Khách hàng & công tơ`: Hồ sơ `PE0100xxxx`, CCCD/MST, TBA/Tuyến, $N_{\text{hộ}}$, bảng tỷ lệ đa mục đích `100%`, tạo đồng bộ tài khoản `Customer` gắn 1-1 (riêng `Admin` có thể xem/sao chép/đổi mật khẩu ngay trên hồ sơ khách hàng), đổi công tơ giữa kỳ, cảnh báo hạn kiểm định & xóa cascade an toàn.
   - `02. Ghi điện theo kỳ`: Chọn tuyến/kỳ, nhập chỉ số tổng hoặc `BT/CĐ/TĐ`, đồng bộ AMR, **Quét ảnh OCR**, nhập CSV, danh sách cảnh báo `±30%` & Phiếu phúc tra bắt buộc duyệt trước khi tính tiền.

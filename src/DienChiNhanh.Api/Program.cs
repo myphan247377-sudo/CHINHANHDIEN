@@ -16,6 +16,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
+if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
+    builder.WebHost.UseUrls("http://localhost:5088");
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -46,12 +48,6 @@ builder.Services.AddSingleton<CustomerPortalService>();
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<IBranchRealtimeNotifier, SignalRBranchRealtimeNotifier>();
 
-builder.Services.AddCors(options =>
-{
-    options.AddDefaultPolicy(policy =>
-        policy.AllowAnyHeader().AllowAnyMethod().AllowCredentials().SetIsOriginAllowed(_ => true));
-});
-
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -67,6 +63,22 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                     context.Token = accessToken;
                 }
                 return Task.CompletedTask;
+            },
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal!;
+                var id = JwtTokenService.ExtractUserId(principal);
+                var factory = context.HttpContext.RequestServices.GetRequiredService<IDbContextFactory<AppDbContext>>();
+                await using var db = await factory.CreateDbContextAsync(context.HttpContext.RequestAborted);
+                var user = await db.AppUsers.AsNoTracking().Where(u => u.Id == id && u.IsActive &&
+                    (u.LockoutEndUtc == null || u.LockoutEndUtc <= DateTime.UtcNow) &&
+                    (u.Role != UserRole.Customer || (u.Customer != null && u.Customer.IsActive)))
+                    .Select(u => new { u.Role, u.CustomerId, u.Username, u.RefreshToken })
+                    .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
+                if (user?.RefreshToken == null || !principal.IsInRole(user.Role.ToString()) ||
+                    user.Username != principal.Identity?.Name || user.CustomerId != JwtTokenService.ExtractCustomerId(principal) ||
+                    principal.FindFirst("session")?.Value != JwtTokenService.SessionId(user.RefreshToken))
+                    context.Fail("Phiên đăng nhập không còn hiệu lực.");
             },
             OnChallenge = async context =>
             {
@@ -154,16 +166,22 @@ app.Use(async (context, next) =>
     }
     catch (Exception ex) when (!context.Response.HasStarted)
     {
+        app.Logger.LogError(ex, "Lỗi xử lý yêu cầu {Path}", context.Request.Path);
         context.Response.StatusCode = StatusCodes.Status500InternalServerError;
         context.Response.ContentType = "application/json; charset=utf-8";
         await context.Response.WriteAsJsonAsync(new
         {
-            error = ex.Message
+            error = "Có lỗi xử lý yêu cầu trên máy chủ."
         });
     }
 });
 
-app.UseCors();
+
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    await next();
+});
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -174,7 +192,6 @@ var api = app.MapGroup("/api");
 
 api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFactory) =>
 {
-    var settings = dbFactory.CurrentSettings;
     bool dbConnected;
     string? dbError = null;
     try
@@ -182,24 +199,25 @@ api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFacto
         await using var db = dbFactory.CreateDbContext();
         dbConnected = await db.Database.CanConnectAsync();
     }
-    catch (Exception ex)
+    catch (Exception)
     {
         dbConnected = false;
-        dbError = ex.Message;
+        dbError = "Không kết nối được cơ sở dữ liệu.";
     }
 
     return Results.Ok(new
     {
         ok = true,
-        version = "5.0.11",
-        server = settings.Server,
-        database = settings.Database,
+        version = "5.0.12",
+        server = "",
+        database = "",
         dbConnected,
         dbError
     });
 });
 
-api.MapGet("/public/lookup", [AllowAnonymous] async (
+api.MapGet("/public/lookup", [Authorize] async (
+    HttpContext ctx,
     string? customerCode,
     int? periodYear,
     int? periodMonth,
@@ -222,12 +240,13 @@ api.MapGet("/public/lookup", [AllowAnonymous] async (
     }
 
     await using var db = dbFactory.CreateDbContext();
+    var owner = JwtTokenService.ExtractCustomerId(ctx.User);
     var query = db.Invoices
         .AsNoTracking()
         .Include(i => i.BillingPeriod)
         .Include(i => i.Lines)
         .Include(i => i.Payment)
-        .Where(i => i.CustomerCodeSnapshot.ToUpper() == code &&
+        .Where(i => (!owner.HasValue || i.Meter.CustomerId == owner.Value) && i.CustomerCodeSnapshot.ToUpper() == code &&
                     i.InvoiceStatus != InvoiceStatus.Draft &&
                     i.InvoiceStatus != InvoiceStatus.PendingTaxCode &&
                     i.InvoiceStatus != InvoiceStatus.Adjusted);
@@ -296,7 +315,7 @@ api.MapPost("/auth/login", [AllowAnonymous] async (
     try
     {
         var (user, refreshToken, refreshExpiresUtc) = await authService.AuthenticateWithRefreshAsync(req.Username, req.Password);
-        var (token, expiresAtUtc) = jwtService.GenerateToken(user, user.CustomerId);
+        var (token, expiresAtUtc) = jwtService.GenerateToken(user, refreshToken, user.CustomerId);
 
         await auditService.LogAsync(
             user.Username,
@@ -340,10 +359,18 @@ api.MapPost("/auth/login", [AllowAnonymous] async (
 });
 
 api.MapPost("/auth/logout", [Authorize] async (
+    DynamicAppDbContextFactory dbFactory,
     HttpContext ctx,
     AuditService auditService) =>
 {
     var actor = JwtTokenService.ExtractActor(ctx.User);
+    await using var db = dbFactory.CreateDbContext();
+    var id = JwtTokenService.ExtractUserId(ctx.User);
+    var current = await db.AppUsers.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id);
+    if (current?.RefreshToken != null && JwtTokenService.SessionId(current.RefreshToken) == ctx.User.FindFirst("session")?.Value)
+        await db.AppUsers.Where(u => u.Id == id && u.RefreshToken == current.RefreshToken)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.RefreshToken, (string?)null)
+                                      .SetProperty(u => u.RefreshTokenExpiryUtc, (DateTime?)null));
     try
     {
         await auditService.LogAsync(
@@ -472,10 +499,10 @@ api.MapGet("/audit", [Authorize(Policy = "AdminOnly")] (
     AuditService auditService) =>
     auditService.QueryAsync(searchText, action, limit ?? 200));
 
-api.MapGet("/dashboard", [Authorize] (int year, int month, DashboardService dashboardService) =>
+api.MapGet("/dashboard", [Authorize(Policy = "InternalStaff")] (int year, int month, DashboardService dashboardService) =>
     dashboardService.GetOverviewAsync(year, month));
 
-api.MapGet("/customers", [Authorize] (string? searchText, bool? activeOnly, CustomerMeterService customerService) =>
+api.MapGet("/customers", [Authorize(Policy = "InternalStaff")] (string? searchText, bool? activeOnly, CustomerMeterService customerService) =>
     customerService.SearchAsync(searchText, activeOnly ?? false));
 
 api.MapPost("/customers", [Authorize(Policy = "MeterOrBusiness")] async (
@@ -543,10 +570,10 @@ api.MapPost("/meters/replace", [Authorize(Policy = "MeterOrBusiness")] async (
     return Results.Ok(replaced);
 });
 
-api.MapGet("/meters/replacements", [Authorize] (int? customerId, CustomerMeterService customerService) =>
+api.MapGet("/meters/replacements", [Authorize(Policy = "InternalStaff")] (int? customerId, CustomerMeterService customerService) =>
     customerService.GetReplacementsAsync(customerId));
 
-api.MapGet("/readings", [Authorize] (int year, int month, string? searchText, ReadingService readingService) =>
+api.MapGet("/readings", [Authorize(Policy = "InternalStaff")] (int year, int month, string? searchText, ReadingService readingService) =>
     readingService.GetEntriesForPeriodAsync(year, month, searchText));
 
 api.MapPost("/readings/draft", [Authorize(Policy = "MeterOps")] async (
@@ -595,7 +622,7 @@ api.MapPost("/readings/import", [Authorize(Policy = "MeterOps")] async (
     return Results.Ok(result);
 });
 
-api.MapGet("/tariffs", [Authorize] (TariffService tariffService) =>
+api.MapGet("/tariffs", [Authorize(Policy = "InternalStaff")] (TariffService tariffService) =>
     tariffService.GetAllAsync());
 
 api.MapPost("/tariffs", [Authorize(Policy = "TariffManage")] async (
@@ -739,7 +766,7 @@ api.MapPost("/payments/record-full", [Authorize(Policy = "CashierOps")] async (
     return Results.Ok(payment);
 });
 
-api.MapGet("/reports/period", [Authorize] (
+api.MapGet("/reports/period", [Authorize(Policy = "ReportAccess")] (
     int year,
     int month,
     PeriodReportFilter? filter,
@@ -762,7 +789,7 @@ v1.MapPost("/auth/login", [AllowAnonymous] async (
     try
     {
         var (user, refreshToken, refreshExpiresUtc) = await authService.AuthenticateWithRefreshAsync(req.Username, req.Password);
-        var (token, expiresAtUtc) = jwtService.GenerateToken(user, user.CustomerId);
+        var (token, expiresAtUtc) = jwtService.GenerateToken(user, refreshToken, user.CustomerId);
 
         await auditService.LogAsync(
             user.Username,
@@ -811,7 +838,7 @@ v1.MapPost("/auth/refresh", [AllowAnonymous] async (
     JwtTokenService jwtService) =>
 {
     var (user, refreshToken, refreshExpiresUtc) = await authService.RefreshTokenAsync(req.RefreshToken);
-    var (token, expiresAtUtc) = jwtService.GenerateToken(user, user.CustomerId);
+    var (token, expiresAtUtc) = jwtService.GenerateToken(user, refreshToken, user.CustomerId);
     return Results.Ok(new
     {
         user,
@@ -822,7 +849,7 @@ v1.MapPost("/auth/refresh", [AllowAnonymous] async (
     });
 });
 
-v1.MapGet("/catalog", [Authorize] (ContractService contractService) =>
+v1.MapGet("/catalog", [Authorize(Policy = "InternalStaff")] (ContractService contractService) =>
     contractService.GetCatalogAsync());
 
 v1.MapGet("/customers", [Authorize(Policy = "InternalStaff")] (
@@ -1104,7 +1131,7 @@ v1.MapPost("/readings/{id:int}/approve", [Authorize(Policy = "BusinessOrDirector
     });
 });
 
-v1.MapGet("/tariffs/versions", [Authorize] (TariffService tariffService) =>
+v1.MapGet("/tariffs/versions", [Authorize(Policy = "InternalStaff")] (TariffService tariffService) =>
     tariffService.GetAllAsync());
 
 v1.MapPost("/tariffs/versions", [Authorize(Policy = "TariffManage")] async (
@@ -1176,18 +1203,26 @@ v1.MapPost("/billing/retry-tax", [Authorize(Policy = "BillingOps")] async (
     return Results.Ok(res);
 });
 
-v1.MapGet("/invoices/{id:int}/pdf", [AllowAnonymous] async (
+v1.MapGet("/invoices/{id:int}/pdf", [Authorize] async (
+    HttpContext ctx, InvoiceService invoices,
     int id,
     EInvoiceService eInvoiceService) =>
 {
+    var detail = await invoices.GetDetailAsync(id, JwtTokenService.ExtractCustomerId(ctx.User));
+    if (detail is null || detail.InvoiceStatus is not (InvoiceStatus.Unpaid or InvoiceStatus.Paid or InvoiceStatus.Overdue))
+        return Results.NotFound();
     var html = await eInvoiceService.RenderInvoiceHtmlAsync(id);
     return Results.Content(html, "text/html; charset=utf-8");
 });
 
-v1.MapGet("/invoices/{id:int}/xml", [AllowAnonymous] async (
+v1.MapGet("/invoices/{id:int}/xml", [Authorize] async (
+    HttpContext ctx, InvoiceService invoices,
     int id,
     EInvoiceService eInvoiceService) =>
 {
+    var detail = await invoices.GetDetailAsync(id, JwtTokenService.ExtractCustomerId(ctx.User));
+    if (detail is null || detail.InvoiceStatus is not (InvoiceStatus.Unpaid or InvoiceStatus.Paid or InvoiceStatus.Overdue))
+        return Results.NotFound();
     var xml = await eInvoiceService.GetInvoiceXmlAsync(id);
     return Results.Content(xml, "application/xml; charset=utf-8");
 });
@@ -1252,7 +1287,7 @@ v1.MapPost("/payments/verify-sepay", [Authorize] async (
         await notifier.NotifyChangedAsync("payments", summary, actor.Username);
     }
 
-    return Results.Ok(res);
+    return Results.Ok(onlyCustomerId.HasValue ? res with { MatchedContent = null, CheckedTransactionCount = 0 } : res);
 });
 
 v1.MapPost("/payments/sepay-webhook", [AllowAnonymous] async (
@@ -1265,15 +1300,10 @@ v1.MapPost("/payments/sepay-webhook", [AllowAnonymous] async (
 {
     var authHeader = ctx.Request.Headers.Authorization.FirstOrDefault();
     var configKey = configuration["SePay:WebhookApiKey"];
-    if (string.IsNullOrWhiteSpace(configKey))
-    {
-        configKey = configuration["SePay:ApiToken"];
-    }
-
     var (statusCode, success, res) = await sePayService.ProcessSePayWebhookAsync(payload, authHeader, configKey);
-    if (statusCode == StatusCodes.Status401Unauthorized)
+    if (!success && statusCode >= 400)
     {
-        return Results.Json(new { success = false, message = res.Message }, statusCode: StatusCodes.Status401Unauthorized);
+        return Results.Json(new { success = false, message = res.Message }, statusCode: statusCode);
     }
 
     if (res.Paid && !res.AlreadyPaid)
@@ -1513,10 +1543,12 @@ v1.MapGet("/audit-logs", [Authorize(Policy = "AdminOnly")] (
     AuditService auditService) =>
     auditService.QueryAsync(searchText, action, limit ?? 200));
 
-v1.MapGet("/portal/overview", [AllowAnonymous] (
-    string customerCode,
-    CustomerPortalService customerPortalService) =>
-    customerPortalService.GetOverviewAsync(customerCode));
+v1.MapGet("/portal/overview", [Authorize] async (
+    HttpContext ctx, string customerCode, CustomerPortalService customerPortalService) =>
+{
+    var overview = await customerPortalService.GetOverviewAsync(customerCode, onlyCustomerId: JwtTokenService.ExtractCustomerId(ctx.User));
+    return overview == null ? Results.NotFound(new { error = "Không tìm thấy khách hàng." }) : Results.Ok(overview);
+});
 
 v1.MapGet("/portal/estimate", [AllowAnonymous] (
     int kwh,
@@ -1530,10 +1562,19 @@ v1.MapGet("/portal/requests", [Authorize(Policy = "BusinessOrDirector")] (
     customerPortalService.GetRequestsAsync(status));
 
 v1.MapPost("/portal/requests", [AllowAnonymous] async (
+    HttpContext ctx, DynamicAppDbContextFactory dbFactory,
     SubmitCustomerRequestDto req,
     CustomerPortalService customerPortalService,
     IBranchRealtimeNotifier notifier) =>
 {
+    if (!string.IsNullOrWhiteSpace(req.CustomerCode))
+    {
+        if (ctx.User.Identity?.IsAuthenticated != true) return Results.Unauthorized();
+        var owner = JwtTokenService.ExtractCustomerId(ctx.User);
+        await using var db = dbFactory.CreateDbContext();
+        if (owner.HasValue && !await db.Customers.AnyAsync(c => c.Id == owner && c.Code == req.CustomerCode.Trim()))
+            return Results.Forbid();
+    }
     var created = await customerPortalService.SubmitRequestAsync(req);
     await notifier.NotifyChangedAsync("requests", $"Tiếp nhận yêu cầu khách hàng {created.RequestCode}.", "portal");
     return Results.Ok(created);
@@ -1554,47 +1595,12 @@ v1.MapPost("/portal/requests/{id:int}/resolve", [Authorize(Policy = "BusinessOrD
     return Results.Ok(resolved);
 });
 
-v1.MapPost("/portal/create-qr", [AllowAnonymous] async (
-    CreateQrApiRequest req,
-    VietQrPaymentService vietQrPaymentService) =>
-    Results.Ok(await vietQrPaymentService.CreateDynamicQrAsync(req.InvoiceId)));
+v1.MapPost("/portal/create-qr", [Authorize] async (
+    CreateQrApiRequest req, HttpContext ctx, VietQrPaymentService service) =>
+    Results.Ok(await service.CreateDynamicQrAsync(req.InvoiceId, JwtTokenService.ExtractCustomerId(ctx.User))));
 
-v1.MapPost("/portal/simulate-vietqr-pay", [AllowAnonymous] async (
-    CreateQrApiRequest req,
-    HttpContext ctx,
-    IConfiguration configuration,
-    VietQrPaymentService vietQrPaymentService,
-    AuditService auditService,
-    IBranchRealtimeNotifier notifier) =>
-{
-    int? onlyCustomerId = null;
-    if (ctx.User.Identity?.IsAuthenticated == true)
-    {
-        var actor = JwtTokenService.ExtractActor(ctx.User);
-        if (actor.Role == UserRole.Customer)
-        {
-            onlyCustomerId = JwtTokenService.ExtractCustomerId(ctx.User)
-                ?? throw new DomainValidationException("Tài khoản khách hàng chưa được gắn với hộ mua điện hợp lệ.", "CustomerId");
-        }
-    }
-
-    var qr = await vietQrPaymentService.CreateDynamicQrAsync(req.InvoiceId, onlyCustomerId);
-    var secret = configuration["Payment:WebhookSecret"] ?? "DienChiNhanh-VietQR-HMAC-Secret-2026!";
-    var payload = $"{qr.BankReferenceCode}|{qr.InvoiceId}|{qr.AmountVnd}";
-    var signature = HmacHelper.ComputeSha256Hex(payload, secret);
-    var res = await vietQrPaymentService.ProcessBankWebhookAsync(
-        new BankWebhookRequest(qr.BankReferenceCode, qr.InvoiceId, qr.AmountVnd, "Thanh toán trực tuyến trên Cổng KH"),
-        signature,
-        secret);
-    if (res.StatusCode == StatusCodes.Status200OK)
-    {
-        var summary = $"Cổng KH thanh toán VietQR hóa đơn {qr.InvoiceNumber} ({CurrencyFormatter.FormatVnd(qr.AmountVnd)}).";
-        await auditService.LogAsync("portal", "Cổng Khách Hàng", "Khách hàng", "Payment.PortalVietQr", "Invoice", qr.InvoiceNumber, summary);
-        await notifier.NotifyChangedAsync("payments", summary, "portal");
-    }
-
-    return Results.Json(res, statusCode: res.StatusCode);
-});
+// Giữ phản hồi rõ ràng cho máy trạm cũ, không tạo giao dịch giả.
+v1.MapPost("/portal/simulate-vietqr-pay", [Authorize] () => Results.StatusCode(StatusCodes.Status410Gone));
 
 app.MapHub<BranchHub>("/hubs/branch");
 

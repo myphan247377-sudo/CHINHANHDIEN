@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -57,6 +58,7 @@ public sealed class WebBridgeHandler
 
     private Window? _window;
     private CoreWebView2? _webView;
+    private string? _localSession;
     private UserDto? _currentUser;
 
     private bool IsApiMode =>
@@ -251,6 +253,20 @@ public sealed class WebBridgeHandler
 
     private async Task<object?> DispatchAsync(string method, JsonElement p)
     {
+        if (!IsApiMode && _currentUser is { } session && method != "auth.logout" && method != "auth.login" &&
+            !method.StartsWith("window.") && !method.StartsWith("app."))
+        {
+            await using var db = _dbFactory.CreateDbContext();
+            if (!await db.AppUsers.AnyAsync(u => u.Id == session.Id && u.IsActive && u.Username == session.Username &&
+                u.RefreshToken != null && u.RefreshToken == _localSession && u.RefreshTokenExpiryUtc > DateTime.UtcNow &&
+                u.Role == session.Role && u.CustomerId == session.CustomerId &&
+                (u.LockoutEndUtc == null || u.LockoutEndUtc <= DateTime.UtcNow) &&
+                (u.Role != UserRole.Customer || (u.Customer != null && u.Customer.IsActive))))
+            {
+                _currentUser = null;
+                throw new DomainValidationException("Phiên làm việc không còn hiệu lực.");
+            }
+        }
         switch (method)
         {
             case "window.drag":
@@ -372,7 +388,7 @@ public sealed class WebBridgeHandler
             {
                 RequireRoles(UserRole.Admin);
                 var settings = ParseDbSettings(p);
-                await _apiClient.ClearSessionAsync();
+                await _apiClient.LogoutAsync();
 
                 if (string.Equals(settings.ConnectionMode, "ApiServer", StringComparison.OrdinalIgnoreCase))
                 {
@@ -410,7 +426,8 @@ public sealed class WebBridgeHandler
                     return apiUser;
                 }
 
-                var user = await _authService.AuthenticateAsync(username, password);
+                var (user, sessionId, _) = await _authService.AuthenticateWithRefreshAsync(username, password);
+                _localSession = sessionId;
                 _currentUser = user;
                 await _auditService.LogAsync(
                     user.Username,
@@ -437,9 +454,15 @@ public sealed class WebBridgeHandler
                 if (_currentUser is not null)
                 {
                     var actor = _currentUser;
+                    var localSession = _localSession;
                     _currentUser = null;
+                    _localSession = null;
                     try
                     {
+                        await using var db = _dbFactory.CreateDbContext();
+                        await db.AppUsers.Where(u => u.Id == actor.Id && u.RefreshToken == localSession)
+                            .ExecuteUpdateAsync(s => s.SetProperty(u => u.RefreshToken, (string?)null)
+                                .SetProperty(u => u.RefreshTokenExpiryUtc, (DateTime?)null));
                         await _auditService.LogAsync(
                             actor.Username,
                             actor.FullName,
@@ -566,7 +589,7 @@ public sealed class WebBridgeHandler
 
             case "dashboard.overview":
             {
-                RequireAuthenticated();
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector, UserRole.Cashier, UserRole.MeterReader);
                 var year = GetInt(p, "year");
                 var month = GetInt(p, "month");
                 return IsApiMode
@@ -576,7 +599,7 @@ public sealed class WebBridgeHandler
 
             case "customers.search":
             {
-                RequireAuthenticated();
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector, UserRole.Cashier, UserRole.MeterReader);
                 var searchText = GetString(p, "searchText");
                 var activeOnly = GetBool(p, "activeOnly", false);
                 return IsApiMode
@@ -669,7 +692,7 @@ public sealed class WebBridgeHandler
 
             case "customers.replacements":
             {
-                RequireAuthenticated();
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector, UserRole.Cashier, UserRole.MeterReader);
                 var customerId = GetNullableInt(p, "customerId");
                 return IsApiMode
                     ? await _apiClient.GetReplacementsAsync(customerId)
@@ -678,7 +701,7 @@ public sealed class WebBridgeHandler
 
             case "readings.list":
             {
-                RequireAuthenticated();
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector, UserRole.Cashier, UserRole.MeterReader);
                 var year = GetInt(p, "year");
                 var month = GetInt(p, "month");
                 var searchText = GetString(p, "searchText");
@@ -722,7 +745,7 @@ public sealed class WebBridgeHandler
 
             case "readings.exportTemplateCsv":
             {
-                RequireAuthenticated();
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector, UserRole.Cashier, UserRole.MeterReader);
                 var year = GetInt(p, "year");
                 var month = GetInt(p, "month");
                 IReadOnlyList<ReadingEntryDto> entries = IsApiMode
@@ -811,7 +834,7 @@ public sealed class WebBridgeHandler
             }
 
             case "tariffs.list":
-                RequireAuthenticated();
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector, UserRole.Cashier, UserRole.MeterReader);
                 return IsApiMode
                     ? await _apiClient.GetTariffsAsync()
                     : await _tariffService.GetAllAsync();
@@ -1001,7 +1024,7 @@ public sealed class WebBridgeHandler
 
             case "reports.period":
             {
-                RequireAuthenticated();
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector, UserRole.Cashier);
                 var year = GetInt(p, "year");
                 var month = GetInt(p, "month");
                 var filter = GetEnum(p, "filter", PeriodReportFilter.All);
@@ -1012,7 +1035,7 @@ public sealed class WebBridgeHandler
 
             case "reports.exportCsv":
             {
-                RequireAuthenticated();
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector, UserRole.Cashier);
                 var year = GetInt(p, "year");
                 var month = GetInt(p, "month");
                 var filter = GetEnum(p, "filter", PeriodReportFilter.All);
@@ -1155,7 +1178,7 @@ public sealed class WebBridgeHandler
             }
 
             case "stage5.getCatalog":
-                RequireAuthenticated();
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector, UserRole.Cashier, UserRole.MeterReader);
                 return IsApiMode
                     ? await _apiClient.GetCatalogAsync()
                     : await _contractService.GetCatalogAsync();
@@ -1524,7 +1547,7 @@ public sealed class WebBridgeHandler
 
             case "einvoice.getXml":
             {
-                RequireAuthenticated();
+                RequireRoles(UserRole.Admin, UserRole.BillingClerk, UserRole.BranchDirector, UserRole.Cashier, UserRole.MeterReader);
                 var invoiceId = GetInt(p, "invoiceId");
                 var xml = IsApiMode
                     ? await _apiClient.GetInvoiceXmlAsync(invoiceId)
@@ -1537,7 +1560,7 @@ public sealed class WebBridgeHandler
             {
                 var actor = RequireAuthenticated();
                 var invoiceId = GetInt(p, "invoiceId");
-                int? onlyCustomerId = actor.Role == UserRole.Customer ? actor.CustomerId : null;
+                int? onlyCustomerId = actor.Role == UserRole.Customer ? actor.CustomerId ?? throw new DomainValidationException("Thiếu liên kết khách hàng.") : null;
                 return IsApiMode
                     ? await _apiClient.CreateDynamicQrAsync(invoiceId)
                     : await _vietQrPaymentService.CreateDynamicQrAsync(invoiceId, onlyCustomerId);
@@ -1549,13 +1572,13 @@ public sealed class WebBridgeHandler
                 var invoiceId = GetInt(p, "invoiceId");
                 if (IsApiMode) return await _apiClient.VerifySePayPaymentAsync(invoiceId);
 
-                int? onlyCustomerId = actor.Role == UserRole.Customer ? actor.CustomerId : null;
+                int? onlyCustomerId = actor.Role == UserRole.Customer ? actor.CustomerId ?? throw new DomainValidationException("Thiếu liên kết khách hàng.") : null;
                 var res = await _sePayService.VerifyInvoicePaymentAsync(invoiceId, onlyCustomerId);
                 if (res.Paid && !res.AlreadyPaid)
                 {
                     await LogActorAsync(actor, "Payment.SePayAuto", "Invoice", res.InvoiceNumber, res.Message);
                 }
-                return res;
+                return onlyCustomerId.HasValue ? res with { MatchedContent = null, CheckedTransactionCount = 0 } : res;
             }
 
             case "payments.exportReceiptPdf":
@@ -1665,30 +1688,6 @@ public sealed class WebBridgeHandler
                 return IsApiMode
                     ? await _apiClient.TestSePayConnectionAsync(apiToken)
                     : await _sePayService.TestConnectionAsync(apiToken);
-            }
-
-            case "payments.simulateVietQr":
-            {
-                var actor = RequireAuthenticated();
-                var invoiceId = GetInt(p, "invoiceId");
-                if (IsApiMode) return await _apiClient.SimulateVietQrPayAsync(invoiceId);
-
-                int? onlyCustomerId = actor.Role == UserRole.Customer ? actor.CustomerId : null;
-                const string sandboxSecret = "DienChiNhanh-VietQR-HMAC-Secret-2026!";
-                var qr = await _vietQrPaymentService.CreateDynamicQrAsync(invoiceId, onlyCustomerId);
-                var signature = HmacHelper.ComputeSha256Hex($"{qr.BankReferenceCode}|{qr.InvoiceId}|{qr.AmountVnd}", sandboxSecret);
-                var note = actor.Role == UserRole.Customer
-                    ? $"Khách hàng thanh toán online qua VietQR ({qr.BankName} {qr.AccountNumber})"
-                    : $"Thanh toán VietQR ({qr.BankName} {qr.AccountNumber}) từ Desktop";
-                var res = await _vietQrPaymentService.ProcessBankWebhookAsync(
-                    new BankWebhookRequest(qr.BankReferenceCode, qr.InvoiceId, qr.AmountVnd, note),
-                    signature,
-                    sandboxSecret);
-                if (res.StatusCode == 200)
-                {
-                    await LogActorAsync(actor, "Payment.VietQrOnline", "Invoice", qr.InvoiceNumber, res.Message);
-                }
-                return res;
             }
 
             case "payments.reconcile":
@@ -2019,7 +2018,7 @@ public sealed class WebBridgeHandler
     private object BuildAppInfo()
     {
         var version = Assembly.GetExecutingAssembly().GetName().Version;
-        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.11";
+        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.12";
         var current = _dbFactory.CurrentSettings;
         var isAdmin = _currentUser?.Role == UserRole.Admin;
 

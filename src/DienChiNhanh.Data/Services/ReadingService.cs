@@ -202,6 +202,9 @@ public sealed class ReadingService
                 concurrencyMessage);
         }
 
+        if (existingReading?.NewIndexCd != null || existingReading?.NewIndexTd != null)
+            throw new DomainValidationException("Dùng ghi chỉ số nâng cao để sửa công tơ ba khung giờ.");
+
         if (existingReading is null && (!meter.IsActive || !meter.Customer.IsActive))
         {
             throw new DomainValidationException(

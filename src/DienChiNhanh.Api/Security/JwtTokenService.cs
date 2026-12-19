@@ -14,7 +14,14 @@ public sealed class JwtTokenService
 {
     public const string DefaultIssuer = "DienChiNhanh.Api";
     public const string DefaultAudience = "DienChiNhanh.Clients";
-    public const string DefaultSigningKey = "DienChiNhanh-Stage3-Enterprise-Secret-Key-Change-In-Production-2026!";
+    private static readonly string EphemeralKey = Convert.ToBase64String(
+        System.Security.Cryptography.RandomNumberGenerator.GetBytes(64));
+
+    private static string SigningKey(IConfiguration configuration) =>
+        configuration["Jwt:SigningKey"] is { Length: >= 32 } key ? key : EphemeralKey;
+
+    public static string SessionId(string refreshToken) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(refreshToken)));
 
     private readonly string _issuer;
     private readonly string _audience;
@@ -25,11 +32,11 @@ public sealed class JwtTokenService
     {
         _issuer = configuration["Jwt:Issuer"] ?? DefaultIssuer;
         _audience = configuration["Jwt:Audience"] ?? DefaultAudience;
-        _signingKey = configuration["Jwt:SigningKey"] ?? DefaultSigningKey;
+        _signingKey = SigningKey(configuration);
         _expiresHours = int.TryParse(configuration["Jwt:ExpiresHours"], out var h) && h > 0 ? h : 12;
     }
 
-    public (string Token, DateTime ExpiresAtUtc) GenerateToken(UserDto user, int? customerId = null)
+    public (string Token, DateTime ExpiresAtUtc) GenerateToken(UserDto user, string refreshToken, int? customerId = null)
     {
         var expiresAtUtc = DateTime.UtcNow.AddHours(_expiresHours);
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_signingKey));
@@ -40,6 +47,7 @@ public sealed class JwtTokenService
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(ClaimTypes.Name, user.Username),
+            new("session", SessionId(refreshToken)),
             new("fullName", user.FullName),
             new(ClaimTypes.Role, user.Role.ToString()),
             new("isActive", user.IsActive ? "true" : "false")
@@ -65,7 +73,7 @@ public sealed class JwtTokenService
     {
         var issuer = configuration["Jwt:Issuer"] ?? DefaultIssuer;
         var audience = configuration["Jwt:Audience"] ?? DefaultAudience;
-        var signingKey = configuration["Jwt:SigningKey"] ?? DefaultSigningKey;
+        var signingKey = SigningKey(configuration);
 
         return new TokenValidationParameters
         {
