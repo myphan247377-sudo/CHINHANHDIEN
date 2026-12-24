@@ -75,7 +75,7 @@ public static class GeminiApiHelper
         {
             Timeout = TimeSpan.FromSeconds(90)
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("DienChiNhanh/5.0.12");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("DienChiNhanh/5.0.13");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         return client;
     }

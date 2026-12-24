@@ -208,7 +208,7 @@ api.MapGet("/health", [AllowAnonymous] async (DynamicAppDbContextFactory dbFacto
     return Results.Ok(new
     {
         ok = true,
-        version = "5.0.12",
+        version = "5.0.13",
         server = "",
         database = "",
         dbConnected,

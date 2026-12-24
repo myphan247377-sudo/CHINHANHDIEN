@@ -198,9 +198,8 @@ public sealed class SePayVerificationService
                 continue;
             }
 
-            var normContent = NormalizeAlphanumeric(tx.TransactionContent);
             var normCode = NormalizeAlphanumeric(tx.Code);
-            var isContentMatch = MatchesInvoice(normContent, normCode, invoiceKey);
+            var isContentMatch = MatchesInvoice(tx.TransactionContent, normCode, invoiceKey, invoice.CustomerCodeSnapshot);
             if (!isContentMatch)
             {
                 continue;
@@ -291,7 +290,6 @@ public sealed class SePayVerificationService
                 InvoiceNumber: string.Empty));
         }
 
-        var normContent = NormalizeAlphanumeric(payload.Content);
         var normCode = NormalizeAlphanumeric(payload.Code);
         var bankRef = BuildBankReferenceCode(payload.Id.ToString(CultureInfo.InvariantCulture));
 
@@ -322,12 +320,12 @@ public sealed class SePayVerificationService
             .Where(i => i.Payment == null &&
                         (i.InvoiceStatus == InvoiceStatus.Unpaid || i.InvoiceStatus == InvoiceStatus.Overdue))
             .OrderByDescending(i => i.Id)
-            .Select(i => new { i.Id, i.InvoiceNumber, i.TotalVnd })
+            .Select(i => new { i.Id, i.InvoiceNumber, i.TotalVnd, i.CustomerCodeSnapshot })
             .ToListAsync(cancellationToken);
 
         var matches = candidates
             .Select(c => new { Candidate = c, Key = NormalizeAlphanumeric(c.InvoiceNumber) })
-            .Where(x => MatchesInvoice(normContent, normCode, x.Key)).Take(2).ToList();
+            .Where(x => MatchesInvoice(payload.Content, normCode, x.Key, x.Candidate.CustomerCodeSnapshot)).Take(2).ToList();
 
         var matched = matches.Count == 1 ? matches[0] : null;
         if (matched is null)
@@ -681,14 +679,33 @@ public sealed class SePayVerificationService
     // Webhook và truy vấn API có thể trả số tham chiếu khác nhau cho cùng một ID.
     private static string BuildBankReferenceCode(string txId) => $"SEPAY-{txId.Trim()}";
 
-    private static bool MatchesInvoice(string content, string code, string key)
+    private static bool MatchesInvoice(string? rawContent, string code, string key, string? customerCode)
     {
         if (key.Length == 0) return false;
+        var content = NormalizeAlphanumeric(rawContent);
+        if (content.IndexOf("TTDIEN", StringComparison.Ordinal) != content.LastIndexOf("TTDIEN", StringComparison.Ordinal))
+            return false;
         var index = content.IndexOf("TTDIEN" + key, StringComparison.Ordinal);
         if (index < 0) return code == key;
         var end = index + 6 + key.Length;
-        return (end == content.Length || !char.IsAsciiDigit(content[end])) &&
-            content.IndexOf("TTDIEN", StringComparison.Ordinal) == content.LastIndexOf("TTDIEN", StringComparison.Ordinal);
+        if (end == content.Length || !char.IsAsciiDigit(content[end])) return true;
+
+        // Keep the original boundary: "HD2026120001 01" is invoice + customer,
+        // whereas "HD20261200015" must not match invoice HD2026120001.
+        var normalizedCustomer = NormalizeAlphanumeric(customerCode);
+        if (normalizedCustomer.Length == 0 ||
+            !content.AsSpan(end).StartsWith(normalizedCustomer, StringComparison.Ordinal)) return false;
+        var customerEnd = end + normalizedCustomer.Length;
+        if (customerEnd < content.Length && char.IsAsciiDigit(content[customerEnd])) return false;
+
+        var significantCharacters = 0;
+        for (var i = 0; i < rawContent!.Length; i++)
+        {
+            if (!char.IsAsciiLetterOrDigit(rawContent[i])) continue;
+            if (++significantCharacters == end)
+                return i + 1 < rawContent.Length && char.IsWhiteSpace(rawContent[i + 1]);
+        }
+        return false;
     }
 
     private static string Truncate(string value, int maxLen) =>

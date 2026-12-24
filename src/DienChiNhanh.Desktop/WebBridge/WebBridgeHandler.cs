@@ -2018,7 +2018,7 @@ public sealed class WebBridgeHandler
     private object BuildAppInfo()
     {
         var version = Assembly.GetExecutingAssembly().GetName().Version;
-        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.12";
+        var versionText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "5.0.13";
         var current = _dbFactory.CurrentSettings;
         var isAdmin = _currentUser?.Role == UserRole.Admin;
 

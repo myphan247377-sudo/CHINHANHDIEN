@@ -13,3 +13,4 @@ src/DienChiNhanh.Desktop/Assets/default-sepay-config.json
 *.stage3bak
 *.user
 .vs/
+tsconfig.tsbuildinfo
